@@ -1,0 +1,10 @@
+.idea/
+.vscode/
+node_modules/
+vendor/
+dist/
+target/
+.DS_Store
+*.log
+.env
+*.sqlite
