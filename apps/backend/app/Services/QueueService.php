@@ -54,6 +54,8 @@ class QueueService extends BaseService
                 'channel' => $payload['channel'],
             ]);
 
+            $this->dailyQuotaService->invalidateAvailabilityCacheForDate($tenantId, $queueDate);
+
             return $ticket->fresh();
         });
     }
@@ -63,6 +65,12 @@ class QueueService extends BaseService
         return DB::transaction(function () use ($tenantId, $payload) {
             $service = $this->findService($tenantId, (int) $payload['service_id']);
             $this->ensureServiceModeAllowed($service, [QueueMode::BOOKING, QueueMode::HYBRID]);
+
+            Service::query()
+                ->where('tenant_id', $tenantId)
+                ->whereKey($service->id)
+                ->lockForUpdate()
+                ->first();
 
             $quotaDate = CarbonImmutable::parse($payload['booking_date'])->toDateString();
             $this->dailyQuotaService->ensureBookingCapacity($tenantId, $service, $quotaDate);
@@ -108,6 +116,8 @@ class QueueService extends BaseService
                     'booking_id' => $booking->id,
                 ]);
             }
+
+            $this->dailyQuotaService->invalidateAvailabilityCacheForDate($tenantId, $quotaDate);
 
             return $booking->fresh('queueTicket');
         });
@@ -346,6 +356,8 @@ class QueueService extends BaseService
                 'to_counter_id' => $toCounter?->id,
                 'new_queue_code' => $newQueueCode,
             ]);
+
+            $this->dailyQuotaService->invalidateAvailabilityCacheForDate($tenantId, $ticket->queue_date->toDateString());
 
             return $ticket->fresh();
         });

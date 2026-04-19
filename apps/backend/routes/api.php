@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\BookingController;
 use App\Http\Controllers\Api\CounterController;
 use App\Http\Controllers\Api\DisplaySettingsController;
 use App\Http\Controllers\Api\LocationController;
+use App\Http\Controllers\Api\PublicSiteSettingsController;
 use App\Http\Controllers\Api\QueueController;
 use App\Http\Controllers\Api\ReportingController;
 use App\Http\Controllers\Api\ServiceController;
@@ -41,14 +42,20 @@ Route::middleware('tenant.context')->group(function () {
     Route::get('/counters', [CounterController::class, 'index']);
     Route::get('/counters/{counterId}', [CounterController::class, 'show']);
     Route::get('/display/settings', [DisplaySettingsController::class, 'show']);
+    Route::get('/public-site/settings', [PublicSiteSettingsController::class, 'show']);
     Route::get('/queue/tickets', [QueueController::class, 'index']);
     Route::get('/queue/events/stream', [QueueController::class, 'stream']);
     Route::get('/queue/preview-number', [QueueController::class, 'previewNumber']);
-    Route::get('/bookings/availability', [BookingController::class, 'availability']);
-    Route::get('/bookings/lookup', [BookingController::class, 'lookup']);
-    Route::post('/bookings', [BookingController::class, 'store']);
-    Route::post('/bookings/hybrid', [BookingController::class, 'storeHybrid']);
-    Route::post('/bookings/{bookingId}/check-in', [BookingController::class, 'checkIn']);
+    Route::middleware('throttle:public-booking-read')->group(function () {
+        Route::get('/bookings/availability', [BookingController::class, 'availability']);
+        Route::get('/bookings/lookup', [BookingController::class, 'lookup']);
+    });
+
+    Route::middleware('throttle:public-booking-write')->group(function () {
+        Route::post('/bookings', [BookingController::class, 'store']);
+        Route::post('/bookings/hybrid', [BookingController::class, 'storeHybrid']);
+        Route::post('/bookings/{bookingId}/check-in', [BookingController::class, 'checkIn']);
+    });
     Route::post('/queue/tickets', [QueueController::class, 'take']);
 
     Route::middleware(['auth.user', 'auth.role:SUPER_ADMIN,TENANT_ADMIN'])->group(function () {
@@ -69,6 +76,8 @@ Route::middleware('tenant.context')->group(function () {
         Route::put('/counters/{counterId}', [CounterController::class, 'update']);
         Route::delete('/counters/{counterId}', [CounterController::class, 'destroy']);
         Route::put('/display/settings', [DisplaySettingsController::class, 'update']);
+        Route::put('/public-site/settings', [PublicSiteSettingsController::class, 'update']);
+        Route::post('/public-site/assets', [PublicSiteSettingsController::class, 'uploadAsset']);
         Route::get('/reports/daily', [ReportingController::class, 'daily']);
         Route::get('/reports/services', [ReportingController::class, 'byService']);
         Route::get('/reports/officers', [ReportingController::class, 'byOfficer']);

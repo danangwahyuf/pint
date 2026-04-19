@@ -3,6 +3,7 @@
   ChartColumnBig,
   Clock3,
   Command,
+  Globe,
   GalleryVerticalEnd,
   LayoutDashboard,
   MapPinned,
@@ -94,6 +95,14 @@ export const appPageDefinitions: AppPageDefinition[] = [
     layout: 'admin-template',
     usesAdminTemplate: true,
     notes: 'Editor kuota harian tetap memakai header dan sidebar admin template.',
+  },
+  {
+    module: 'admin',
+    title: 'Situs Publik',
+    path: '/admin/public-site',
+    layout: 'admin-template',
+    usesAdminTemplate: true,
+    notes: 'Pengaturan branding, template, dan informasi situs publik tenant.',
   },
   {
     module: 'admin',
@@ -251,6 +260,7 @@ export const sidebarData: SidebarData = {
         { title: 'Layanan', url: '/admin/services', icon: Building2 },
         { title: 'Loket', url: '/admin/counters', icon: UsersRound },
         { title: 'Kuota Harian', url: '/admin/quotas', icon: Clock3 },
+        { title: 'Situs Publik', url: '/admin/public-site', icon: Globe },
       ],
     },
     {

@@ -38,6 +38,7 @@ import { Route as AuthenticatedAdminServicesRouteImport } from './routes/_authen
 import { Route as AuthenticatedAdminReportsRouteImport } from './routes/_authenticated/admin/reports'
 import { Route as AuthenticatedAdminQuotasRouteImport } from './routes/_authenticated/admin/quotas'
 import { Route as AuthenticatedAdminQueuesRouteImport } from './routes/_authenticated/admin/queues'
+import { Route as AuthenticatedAdminPublicSiteRouteImport } from './routes/_authenticated/admin/public-site'
 import { Route as AuthenticatedAdminLocationsRouteImport } from './routes/_authenticated/admin/locations'
 import { Route as AuthenticatedAdminDashboardRouteImport } from './routes/_authenticated/admin/dashboard'
 import { Route as AuthenticatedAdminCountersRouteImport } from './routes/_authenticated/admin/counters'
@@ -192,6 +193,12 @@ const AuthenticatedAdminQueuesRoute =
     path: '/queues',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminPublicSiteRoute =
+  AuthenticatedAdminPublicSiteRouteImport.update({
+    id: '/public-site',
+    path: '/public-site',
+    getParentRoute: () => AuthenticatedAdminRouteRoute,
+  } as any)
 const AuthenticatedAdminLocationsRoute =
   AuthenticatedAdminLocationsRouteImport.update({
     id: '/locations',
@@ -237,6 +244,7 @@ export interface FileRoutesByFullPath {
   '/admin/counters': typeof AuthenticatedAdminCountersRoute
   '/admin/dashboard': typeof AuthenticatedAdminDashboardRoute
   '/admin/locations': typeof AuthenticatedAdminLocationsRoute
+  '/admin/public-site': typeof AuthenticatedAdminPublicSiteRoute
   '/admin/queues': typeof AuthenticatedAdminQueuesRoute
   '/admin/quotas': typeof AuthenticatedAdminQuotasRoute
   '/admin/reports': typeof AuthenticatedAdminReportsRoute
@@ -266,6 +274,7 @@ export interface FileRoutesByTo {
   '/admin/counters': typeof AuthenticatedAdminCountersRoute
   '/admin/dashboard': typeof AuthenticatedAdminDashboardRoute
   '/admin/locations': typeof AuthenticatedAdminLocationsRoute
+  '/admin/public-site': typeof AuthenticatedAdminPublicSiteRoute
   '/admin/queues': typeof AuthenticatedAdminQueuesRoute
   '/admin/quotas': typeof AuthenticatedAdminQuotasRoute
   '/admin/reports': typeof AuthenticatedAdminReportsRoute
@@ -301,6 +310,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/counters': typeof AuthenticatedAdminCountersRoute
   '/_authenticated/admin/dashboard': typeof AuthenticatedAdminDashboardRoute
   '/_authenticated/admin/locations': typeof AuthenticatedAdminLocationsRoute
+  '/_authenticated/admin/public-site': typeof AuthenticatedAdminPublicSiteRoute
   '/_authenticated/admin/queues': typeof AuthenticatedAdminQueuesRoute
   '/_authenticated/admin/quotas': typeof AuthenticatedAdminQuotasRoute
   '/_authenticated/admin/reports': typeof AuthenticatedAdminReportsRoute
@@ -336,6 +346,7 @@ export interface FileRouteTypes {
     | '/admin/counters'
     | '/admin/dashboard'
     | '/admin/locations'
+    | '/admin/public-site'
     | '/admin/queues'
     | '/admin/quotas'
     | '/admin/reports'
@@ -365,6 +376,7 @@ export interface FileRouteTypes {
     | '/admin/counters'
     | '/admin/dashboard'
     | '/admin/locations'
+    | '/admin/public-site'
     | '/admin/queues'
     | '/admin/quotas'
     | '/admin/reports'
@@ -399,6 +411,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/counters'
     | '/_authenticated/admin/dashboard'
     | '/_authenticated/admin/locations'
+    | '/_authenticated/admin/public-site'
     | '/_authenticated/admin/queues'
     | '/_authenticated/admin/quotas'
     | '/_authenticated/admin/reports'
@@ -628,6 +641,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminQueuesRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/public-site': {
+      id: '/_authenticated/admin/public-site'
+      path: '/public-site'
+      fullPath: '/admin/public-site'
+      preLoaderRoute: typeof AuthenticatedAdminPublicSiteRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/locations': {
       id: '/_authenticated/admin/locations'
       path: '/locations'
@@ -656,6 +676,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminCountersRoute: typeof AuthenticatedAdminCountersRoute
   AuthenticatedAdminDashboardRoute: typeof AuthenticatedAdminDashboardRoute
   AuthenticatedAdminLocationsRoute: typeof AuthenticatedAdminLocationsRoute
+  AuthenticatedAdminPublicSiteRoute: typeof AuthenticatedAdminPublicSiteRoute
   AuthenticatedAdminQueuesRoute: typeof AuthenticatedAdminQueuesRoute
   AuthenticatedAdminQuotasRoute: typeof AuthenticatedAdminQuotasRoute
   AuthenticatedAdminReportsRoute: typeof AuthenticatedAdminReportsRoute
@@ -668,6 +689,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminCountersRoute: AuthenticatedAdminCountersRoute,
     AuthenticatedAdminDashboardRoute: AuthenticatedAdminDashboardRoute,
     AuthenticatedAdminLocationsRoute: AuthenticatedAdminLocationsRoute,
+    AuthenticatedAdminPublicSiteRoute: AuthenticatedAdminPublicSiteRoute,
     AuthenticatedAdminQueuesRoute: AuthenticatedAdminQueuesRoute,
     AuthenticatedAdminQuotasRoute: AuthenticatedAdminQuotasRoute,
     AuthenticatedAdminReportsRoute: AuthenticatedAdminReportsRoute,

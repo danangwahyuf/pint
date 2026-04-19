@@ -10,6 +10,8 @@ use App\Models\ServiceDailyQuota;
 use App\Models\ServiceWeekdayQuota;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Collection;
 
 class DailyQuotaService extends BaseService
@@ -17,36 +19,90 @@ class DailyQuotaService extends BaseService
     public function listForDate(int $tenantId, string $quotaDate, array $filters = []): Collection
     {
         $resolvedDate = CarbonImmutable::parse($quotaDate);
-        $weekday = $resolvedDate->dayOfWeek;
+        $normalizedDate = $resolvedDate->toDateString();
+        $normalizedFilters = $this->normalizeAvailabilityFilters($filters);
+        $cacheKey = $this->availabilityCacheKey(
+            $tenantId,
+            $normalizedDate,
+            $normalizedFilters,
+            $this->availabilityGlobalVersion($tenantId),
+            $this->availabilityDateVersion($tenantId, $normalizedDate),
+        );
+
+        return Cache::remember($cacheKey, now()->addSeconds(30), function () use ($tenantId, $normalizedDate, $normalizedFilters) {
+            return $this->buildAvailabilitySnapshot($tenantId, $normalizedDate, $normalizedFilters);
+        });
+    }
+
+    public function invalidateAvailabilityCache(int $tenantId): void
+    {
+        $this->bumpCacheVersion($this->availabilityGlobalVersionKey($tenantId));
+    }
+
+    public function invalidateAvailabilityCacheForDate(int $tenantId, string $quotaDate): void
+    {
+        $this->bumpCacheVersion($this->availabilityDateVersionKey($tenantId, CarbonImmutable::parse($quotaDate)->toDateString()));
+    }
+
+    private function buildAvailabilitySnapshot(int $tenantId, string $quotaDate, array $filters): Collection
+    {
+        $weekday = CarbonImmutable::parse($quotaDate)->dayOfWeek;
         $services = Service::query()
             ->where('tenant_id', $tenantId)
             ->where('status', 'ACTIVE')
-            ->when($filters['location_id'] ?? null, fn ($query, $locationId) => $query->where('location_id', $locationId))
-            ->when($filters['service_id'] ?? null, fn ($query, $serviceId) => $query->whereKey($serviceId))
+            ->when($filters['location_id'], fn ($query, $locationId) => $query->where('location_id', $locationId))
+            ->when($filters['service_id'], fn ($query, $serviceId) => $query->whereKey($serviceId))
             ->orderBy('name')
             ->get();
+
+        if ($services->isEmpty()) {
+            return collect();
+        }
+
+        $serviceIds = $services->pluck('id');
 
         $overrides = ServiceDailyQuota::query()
             ->where('tenant_id', $tenantId)
             ->whereDate('quota_date', $quotaDate)
-            ->whereIn('service_id', $services->pluck('id'))
+            ->whereIn('service_id', $serviceIds)
             ->get()
             ->keyBy('service_id');
 
         $weekdayDefaults = ServiceWeekdayQuota::query()
             ->where('tenant_id', $tenantId)
             ->where('weekday', $weekday)
-            ->whereIn('service_id', $services->pluck('id'))
+            ->whereIn('service_id', $serviceIds)
             ->get()
             ->keyBy('service_id');
 
-        return $services->map(function (Service $service) use ($tenantId, $quotaDate, $overrides, $weekdayDefaults) {
+        $bookingCounts = Booking::query()
+            ->select('service_id', DB::raw('COUNT(*) as aggregate'))
+            ->where('tenant_id', $tenantId)
+            ->whereIn('service_id', $serviceIds)
+            ->whereDate('booking_date', $quotaDate)
+            ->whereNotIn('status', ['CANCELLED'])
+            ->groupBy('service_id')
+            ->pluck('aggregate', 'service_id');
+
+        $onsiteCounts = QueueTicket::query()
+            ->select('service_id', DB::raw('COUNT(*) as aggregate'))
+            ->where('tenant_id', $tenantId)
+            ->whereIn('service_id', $serviceIds)
+            ->whereDate('queue_date', $quotaDate)
+            ->whereNull('booking_id')
+            ->whereNotIn('status', ['CANCELLED'])
+            ->groupBy('service_id')
+            ->pluck('aggregate', 'service_id');
+
+        return $services->map(function (Service $service) use ($tenantId, $quotaDate, $overrides, $weekdayDefaults, $bookingCounts, $onsiteCounts) {
             return $this->buildQuotaSnapshot(
                 $tenantId,
                 $service,
                 $quotaDate,
                 $overrides->get($service->id),
                 $weekdayDefaults->get($service->id),
+                (int) ($bookingCounts[$service->id] ?? 0),
+                (int) ($onsiteCounts[$service->id] ?? 0),
             );
         });
     }
@@ -64,14 +120,52 @@ class DailyQuotaService extends BaseService
             ->orderBy('service_id')
             ->get();
 
+        if ($overrideRows->isEmpty()) {
+            return collect();
+        }
+
+        $quotaDates = $overrideRows->pluck('quota_date')->map->toDateString()->unique()->values();
+        $serviceIds = $overrideRows
+            ->pluck('service_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $bookingCounts = Booking::query()
+            ->select('service_id', DB::raw('DATE(booking_date) as quota_date'), DB::raw('COUNT(*) as aggregate'))
+            ->where('tenant_id', $tenantId)
+            ->whereIn('service_id', $serviceIds)
+            ->whereIn('booking_date', $quotaDates)
+            ->whereNotIn('status', ['CANCELLED'])
+            ->groupBy('service_id', DB::raw('DATE(booking_date)'))
+            ->get()
+            ->keyBy(fn ($row) => $row->service_id.'|'.$row->quota_date);
+
+        $onsiteCounts = QueueTicket::query()
+            ->select('service_id', DB::raw('DATE(queue_date) as quota_date'), DB::raw('COUNT(*) as aggregate'))
+            ->where('tenant_id', $tenantId)
+            ->whereIn('service_id', $serviceIds)
+            ->whereIn('queue_date', $quotaDates)
+            ->whereNull('booking_id')
+            ->whereNotIn('status', ['CANCELLED'])
+            ->groupBy('service_id', DB::raw('DATE(queue_date)'))
+            ->get()
+            ->keyBy(fn ($row) => $row->service_id.'|'.$row->quota_date);
+
         return $overrideRows
             ->filter(fn (ServiceDailyQuota $override) => $override->service !== null)
-            ->map(function (ServiceDailyQuota $override) use ($tenantId) {
+            ->map(function (ServiceDailyQuota $override) use ($tenantId, $bookingCounts, $onsiteCounts) {
+                $quotaDate = $override->quota_date->toDateString();
+                $countKey = $override->service_id.'|'.$quotaDate;
+
                 return $this->buildQuotaSnapshot(
                     $tenantId,
                     $override->service,
-                    $override->quota_date->toDateString(),
+                    $quotaDate,
                     $override,
+                    null,
+                    (int) ($bookingCounts->get($countKey)->aggregate ?? 0),
+                    (int) ($onsiteCounts->get($countKey)->aggregate ?? 0),
                 );
             })
             ->values();
@@ -93,6 +187,8 @@ class DailyQuotaService extends BaseService
                 'onsite_quota' => $payload['onsite_quota'] ?? null,
             ]
         );
+
+        $this->invalidateAvailabilityCacheForDate($tenantId, $quotaDate);
 
         return $this->buildQuotaSnapshot($tenantId, $service, $quotaDate, $override);
     }
@@ -120,6 +216,8 @@ class DailyQuotaService extends BaseService
             ->addDays($normalizedWeekday)
             ->toDateString();
 
+        $this->invalidateAvailabilityCache($tenantId);
+
         return $this->buildQuotaSnapshot($tenantId, $service, $sampleDate, null, $weekdayDefault);
     }
 
@@ -130,6 +228,8 @@ class DailyQuotaService extends BaseService
             ->where('service_id', $serviceId)
             ->whereDate('quota_date', $quotaDate)
             ->delete();
+
+        $this->invalidateAvailabilityCacheForDate($tenantId, $quotaDate);
     }
 
     public function deleteWeekdayDefault(int $tenantId, int $serviceId, int $weekday): void
@@ -139,6 +239,8 @@ class DailyQuotaService extends BaseService
             ->where('service_id', $serviceId)
             ->where('weekday', $this->normalizeWeekday($weekday))
             ->delete();
+
+        $this->invalidateAvailabilityCache($tenantId);
     }
 
     public function ensureBookingCapacity(int $tenantId, Service $service, string $quotaDate): void
@@ -173,6 +275,8 @@ class DailyQuotaService extends BaseService
         string $quotaDate,
         ?ServiceDailyQuota $override = null,
         ?ServiceWeekdayQuota $weekdayDefault = null,
+        ?int $bookingUsed = null,
+        ?int $onsiteUsed = null,
     ): array
     {
         $resolvedDate = CarbonImmutable::parse($quotaDate);
@@ -189,14 +293,14 @@ class DailyQuotaService extends BaseService
             ->where('weekday', $weekday)
             ->first();
 
-        $bookingUsed = Booking::query()
+        $bookingUsed ??= Booking::query()
             ->where('tenant_id', $tenantId)
             ->where('service_id', $service->id)
             ->whereDate('booking_date', $quotaDate)
             ->whereNotIn('status', ['CANCELLED'])
             ->count();
 
-        $onsiteUsed = QueueTicket::query()
+        $onsiteUsed ??= QueueTicket::query()
             ->where('tenant_id', $tenantId)
             ->where('service_id', $service->id)
             ->whereDate('queue_date', $quotaDate)
@@ -290,5 +394,56 @@ class DailyQuotaService extends BaseService
             6 => 'Sabtu',
             default => (string) $weekday,
         };
+    }
+
+    private function normalizeAvailabilityFilters(array $filters): array
+    {
+        return [
+            'location_id' => isset($filters['location_id']) ? (int) $filters['location_id'] : null,
+            'service_id' => isset($filters['service_id']) ? (int) $filters['service_id'] : null,
+        ];
+    }
+
+    private function availabilityCacheKey(int $tenantId, string $quotaDate, array $filters, int $globalVersion, int $dateVersion): string
+    {
+        return sprintf(
+            'daily-quotas:%d:%s:g%d:d%d:%s',
+            $tenantId,
+            $quotaDate,
+            $globalVersion,
+            $dateVersion,
+            md5(json_encode($filters, JSON_THROW_ON_ERROR)),
+        );
+    }
+
+    private function availabilityGlobalVersion(int $tenantId): int
+    {
+        return (int) Cache::get($this->availabilityGlobalVersionKey($tenantId), 1);
+    }
+
+    private function availabilityDateVersion(int $tenantId, string $quotaDate): int
+    {
+        return (int) Cache::get($this->availabilityDateVersionKey($tenantId, $quotaDate), 1);
+    }
+
+    private function availabilityGlobalVersionKey(int $tenantId): string
+    {
+        return "daily-quotas:{$tenantId}:global-version";
+    }
+
+    private function availabilityDateVersionKey(int $tenantId, string $quotaDate): string
+    {
+        return "daily-quotas:{$tenantId}:{$quotaDate}:date-version";
+    }
+
+    private function bumpCacheVersion(string $key): void
+    {
+        if (! Cache::has($key)) {
+            Cache::forever($key, 2);
+
+            return;
+        }
+
+        Cache::increment($key);
     }
 }

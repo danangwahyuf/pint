@@ -1,10 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { AlertCircle, CalendarDays, CheckCircle2, ChevronRight, Clock3, Landmark, TicketCheck } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { CheckCircle2, Printer } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { createPublicBooking, getDefaultBookingFormValues, type BookingFormValues } from '@/lib/api/bookings'
+import { fetchPublicSiteSettings } from '@/lib/api/public-site-settings'
 import { fetchPublicBookingAvailability, type ServiceDailyQuotaRecord } from '@/lib/api/service-daily-quotas'
 import { PageShell } from '@/components/page-shell'
 import { Badge } from '@/components/ui/badge'
@@ -81,11 +82,12 @@ function getBookingWeekday(value: string) {
 
 export function PublicBookingPage() {
   const tenantCode = getTenantCodeFromCurrentUrl()
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4>(1)
   const form = useForm<BookingFormValues>({
     resolver: zodResolver(bookingFormSchema),
     defaultValues: {
       ...getDefaultBookingFormValues(),
-      booking_date: '',
+      booking_date: today,
     },
   })
 
@@ -96,6 +98,10 @@ export function PublicBookingPage() {
   const selectedServiceId = form.watch('service_id')
   const bookingDate = form.watch('booking_date')
   const slotStartTime = form.watch('slot_start_time')
+  const publicSiteSettingsQuery = useQuery({
+    queryKey: ['public-site-settings', tenantCode || 'default'],
+    queryFn: () => fetchPublicSiteSettings(tenantCode),
+  })
   const availabilityQuery = useQuery({
     queryKey: ['booking-availability', tenantCode ?? 'default', bookingDate || 'empty'],
     queryFn: () => fetchPublicBookingAvailability({ quota_date: bookingDate, tenantCode }),
@@ -104,6 +110,7 @@ export function PublicBookingPage() {
   const booked = bookingMutation.data
 
   const availableServices = availabilityQuery.data ?? []
+  const publicSiteSettings = publicSiteSettingsQuery.data
   const selectedService = useMemo(() => {
     return availableServices.find((service) => String(service.service_id) === selectedServiceId) ?? null
   }, [availableServices, selectedServiceId])
@@ -148,24 +155,6 @@ export function PublicBookingPage() {
     return slots
   }, [bookingDate, businessHours.end, businessHours.start, estimatedMinutes, isClosedDay])
 
-  const availabilityHint = useMemo(() => {
-    if (!selectedService) {
-      return 'Pilih layanan terlebih dahulu untuk melihat pilihan waktu yang tersedia.'
-    }
-
-    if (isClosedDay) {
-      return `Layanan ini tidak melayani pada ${formatDateLabel(bookingDate)}. Silakan pilih tanggal lain.`
-    }
-
-    const quotaValue = selectedService.effective_quota.booking_quota ?? 0
-    if (quotaValue <= 0) {
-      return 'Layanan ini tidak memiliki batas kuota booking. Pilihan waktu di bawah dapat dipakai sebagai panduan kunjungan.'
-    }
-
-    return `Kuota booking layanan ini adalah ${quotaValue} per hari. Pilihan waktu di bawah membantu Anda memilih jam kunjungan yang sesuai pada hari tersebut.`
-  }, [bookingDate, isClosedDay, selectedService])
-
-  const selectedSlotSuggestion = slotSuggestions.find((slot) => slot.start === slotStartTime) ?? null
   const bookingFieldMap = useMemo(() => {
     const entries = selectedService?.booking_fields ?? []
     return new Map(entries.map((field) => [field.key, field]))
@@ -207,324 +196,430 @@ export function PublicBookingPage() {
   }, [bookingFieldMap, form])
 
   useEffect(() => {
+    if (form.getValues('booking_date') === '') {
+      form.setValue('booking_date', today, { shouldDirty: false })
+    }
+  }, [form])
+
+  useEffect(() => {
     form.setValue('service_id', '', { shouldDirty: true })
     form.setValue('slot_start_time', '', { shouldDirty: true })
     form.setValue('slot_end_time', '', { shouldDirty: true })
+    setCurrentStep(1)
   }, [bookingDate, form])
 
-  const heroService = selectedService ?? availableServices[0] ?? null
-  const heroHours = heroService ? formatTimeRange(heroService) : '08:00 - 16:00'
-  const tenantLabel = formatTenantDisplayName(tenantCode)
+  useEffect(() => {
+    if (booked) {
+      setCurrentStep(4)
+    }
+  }, [booked])
+
+  const template = publicSiteSettings?.template ?? 'MINIMAL'
+  const tenantLabel = publicSiteSettings?.title ?? formatTenantDisplayName(tenantCode)
+  const tenantSubtitle = publicSiteSettings?.subtitle?.trim() || 'Pilih tanggal kunjungan dan layanan yang tersedia.'
+  const primaryColor = publicSiteSettings?.primary_color ?? '#2563EB'
+  const accentColor = publicSiteSettings?.accent_color ?? '#0EA5E9'
+  const isFormalTemplate = template === 'FORMAL'
+  const pageDescription = template === 'MINIMAL' ? tenantSubtitle : `Booking publik ${publicSiteSettings?.tenant_name ?? tenantLabel}`
+  const selectedServiceQuota = selectedService?.effective_quota.booking_quota ?? 0
+  const selectedServiceRemaining = selectedService?.remaining.booking_remaining
+  const selectedDateLabel = bookingDate ? formatDateLabel(bookingDate) : '-'
+  const hasAutoSlot = slotStartTime !== '' && form.getValues('slot_end_time') !== ''
+  const canContinueToStep2 = Boolean(selectedService) && !isClosedDay && hasAutoSlot
+  const stepItems = [
+    { id: 1, label: 'Pilih Layanan' },
+    { id: 2, label: 'Isi Data' },
+    { id: 3, label: 'Ringkasan' },
+    { id: 4, label: 'Kode Booking' },
+  ] as const
+  const progressPercent = (currentStep / stepItems.length) * 100
+
+  function handlePrintTicket() {
+    if (typeof window !== 'undefined') {
+      window.print()
+    }
+  }
+
+  async function handleContinueToStep2() {
+    if (canContinueToStep2) {
+      setCurrentStep(2)
+      return
+    }
+
+    if (!selectedService) {
+      form.setError('service_id', { type: 'manual', message: 'Pilih layanan terlebih dahulu.' })
+      return
+    }
+
+    if (isClosedDay || !hasAutoSlot) {
+      form.setError('service_id', { type: 'manual', message: 'Layanan ini belum tersedia untuk tanggal yang dipilih.' })
+    }
+  }
+
+  async function handleContinueToStep3() {
+    const fieldsToValidate: Array<keyof BookingFormValues> = ['visitor_name']
+
+    for (const key of ['visitor_phone', 'visitor_email', 'notes'] as const) {
+      if (isBookingFieldEnabled(bookingFieldMap, key)) {
+        fieldsToValidate.push(key)
+      }
+    }
+
+    const isFormValid = await form.trigger(fieldsToValidate)
+    const isDynamicValid = validateDynamicBookingFields(
+      form.getValues(),
+      bookingFieldMap,
+      form.setError,
+      form.clearErrors
+    )
+
+    if (isFormValid && isDynamicValid) {
+      setCurrentStep(3)
+    }
+  }
 
   return (
-    <PageShell title='Antrean Appointment' description={tenantLabel} className='gap-4 p-0 md:p-0'>
-      <div className='overflow-hidden rounded-[2rem] bg-linear-to-br from-sky-100 via-indigo-100 to-white shadow-sm ring-1 ring-border'>
-        <div className='relative px-5 py-6 md:px-7 md:py-8'>
-          <div className='absolute inset-y-0 right-0 w-2/5 bg-radial-[circle_at_center] from-white/80 via-white/20 to-transparent' />
-          <div className='absolute -right-8 bottom-0 h-32 w-32 rounded-full bg-indigo-200/60 blur-2xl' />
-          <div className='absolute -top-8 left-1/3 h-24 w-24 rounded-full bg-sky-200/70 blur-2xl' />
-          <div className='relative max-w-md space-y-4'>
-            <div className='inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-2 text-sm font-medium text-emerald-700'>
-              <span className='size-2 rounded-full bg-emerald-500' />
-              BUKA | {heroHours}
+    <PageShell hideHeader title={tenantLabel} description={pageDescription} className='mx-auto flex w-full max-w-[30rem] gap-1.5 bg-[linear-gradient(180deg,#f8fbff_0%,#ffffff_100%)] px-2.5 pb-2.5 pt-0 sm:px-3 sm:pb-3 sm:pt-0'>
+      <Card className={`overflow-hidden rounded-[1.35rem] border-0 bg-white/95 py-0 shadow-[0_12px_30px_rgba(15,23,42,0.07)] backdrop-blur ${isFormalTemplate ? 'ring-1 ring-slate-200' : ''}`}>
+        {template !== 'MINIMAL' ? (
+          <>
+            <div
+              className='relative overflow-hidden px-4 py-3.5 text-white'
+              style={{
+                background: publicSiteSettings?.banner_image_url
+                  ? `linear-gradient(135deg, ${hexToRgba(primaryColor, isFormalTemplate ? 0.76 : 0.58)}, ${hexToRgba(accentColor, isFormalTemplate ? 0.52 : 0.44)}), url(${publicSiteSettings.banner_image_url}) center/cover`
+                  : `linear-gradient(135deg, ${isFormalTemplate ? '#1E3A5F' : primaryColor}, ${isFormalTemplate ? '#355C7D' : accentColor})`,
+              }}
+            >
+              {isFormalTemplate ? <div className='absolute inset-0 bg-[linear-gradient(180deg,rgba(15,23,42,0.08)_0%,rgba(15,23,42,0.38)_100%)]' /> : null}
+              <div className='relative'>
+                {publicSiteSettings?.logo_image_url ? (
+                  <img src={publicSiteSettings.logo_image_url} alt='Logo tenant' className='mb-2.5 h-9 w-9 rounded-xl bg-white/95 object-cover p-1.5' />
+                ) : null}
+                <h2 className={`text-lg font-semibold tracking-tight ${isFormalTemplate ? 'tracking-[0.01em]' : ''}`}>{tenantLabel}</h2>
+                <p className='mt-1 max-w-[18rem] text-xs text-white/85'>{tenantSubtitle}</p>
+              </div>
             </div>
-            <div>
-              <h2 className='text-3xl font-semibold tracking-tight text-slate-900'>{tenantLabel}</h2>
-              <p className='mt-2 text-sm leading-6 text-slate-600'>Pilih tanggal kunjungan lalu pilih layanan yang masih punya slot booking pada hari tersebut.</p>
+            {template === 'INFORMATION' || template === 'FORMAL' ? (
+              <div className='grid gap-2 px-4 py-2.5'>
+                {publicSiteSettings?.announcement ? (
+                  <div className='rounded-xl border px-3 py-2.5' style={{ borderColor: hexToRgba(accentColor, 0.2), backgroundColor: hexToRgba(accentColor, 0.08) }}>
+                    <p className='text-xs font-semibold uppercase tracking-[0.16em] text-slate-500'>Pengumuman</p>
+                    <p className='mt-1 text-xs text-slate-700'>{publicSiteSettings.announcement}</p>
+                  </div>
+                ) : null}
+                {(publicSiteSettings?.contact_phone || publicSiteSettings?.operational_info || publicSiteSettings?.address) ? (
+                  <div className='rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600'>
+                    {publicSiteSettings?.operational_info ? <p>{publicSiteSettings.operational_info}</p> : null}
+                    {publicSiteSettings?.contact_phone ? <p>{publicSiteSettings.contact_label ?? 'Kontak'}: {publicSiteSettings.contact_phone}</p> : null}
+                    {publicSiteSettings?.address ? <p>{publicSiteSettings.address}</p> : null}
+                  </div>
+                ) : null}
+                {publicSiteSettings?.requirements ? (
+                  <div className={`rounded-xl border px-3 py-2.5 text-xs text-slate-600 ${isFormalTemplate ? 'border-slate-300 bg-slate-50' : 'border-slate-200 bg-white'}`}>
+                    <p className='text-xs font-semibold uppercase tracking-[0.16em] text-slate-500'>Persyaratan</p>
+                    <p className='mt-1 whitespace-pre-line'>{publicSiteSettings.requirements}</p>
+                  </div>
+                ) : null}
+              </div>
+            ) : publicSiteSettings?.announcement ? (
+              <div className='px-4 py-2.5'>
+                <div className='rounded-xl border px-3 py-2.5 text-xs text-slate-700' style={{ borderColor: hexToRgba(accentColor, 0.2), backgroundColor: hexToRgba(accentColor, 0.08) }}>
+                  {publicSiteSettings.announcement}
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        <CardHeader className='pb-2.5 pt-3' style={{ background: template !== 'MINIMAL' ? 'transparent' : `linear-gradient(180deg, #ffffff 0%, ${hexToRgba(accentColor, 0.06)} 100%)` }}>
+          <div className='space-y-2'>
+            <div className='flex items-start justify-between gap-4'>
+              <div>
+                <CardTitle className='text-base text-slate-950'>
+                  {currentStep === 1
+                    ? 'Pilih tanggal dan layanan'
+                    : currentStep === 2
+                      ? 'Isi data pengunjung'
+                      : currentStep === 3
+                        ? 'Periksa ringkasan'
+                        : 'Kode booking Anda'}
+                </CardTitle>
+                <CardDescription className='text-xs'>
+                  {currentStep === 1
+                    ? 'Mulai dari tanggal kunjungan, lalu pilih layanan yang masih tersedia.'
+                    : currentStep === 2
+                      ? 'Lengkapi data dasar untuk booking.'
+                      : currentStep === 3
+                        ? 'Pastikan data sudah benar sebelum booking disimpan.'
+                        : 'Simpan atau cetak tiket booking untuk check-in nanti.'}
+                </CardDescription>
+              </div>
+              <span className='rounded-full px-2.5 py-1 text-xs font-semibold' style={{ backgroundColor: hexToRgba(primaryColor, 0.12), color: primaryColor, boxShadow: `inset 0 0 0 1px ${hexToRgba(primaryColor, 0.14)}` }}>
+                {Math.round(progressPercent)}%
+              </span>
+            </div>
+            <div className='space-y-1.5'>
+              <div className='flex items-center justify-between gap-3 text-xs uppercase tracking-[0.16em] text-slate-400'>
+                <span>Langkah {currentStep} dari {stepItems.length}</span>
+                <span>{stepItems[currentStep - 1]?.label}</span>
+              </div>
+              <div className='h-2 overflow-hidden rounded-full bg-sky-50 ring-1 ring-sky-100'>
+                <div
+                  className='h-full rounded-full transition-all duration-300'
+                  style={{ width: `${progressPercent}%`, background: `linear-gradient(90deg, ${accentColor} 0%, ${primaryColor} 100%)` }}
+                />
+              </div>
             </div>
           </div>
-          <div className='absolute top-5 right-5 flex size-11 items-center justify-center rounded-2xl bg-white/85 text-amber-700 shadow-sm'>
-            <Landmark className='size-5' />
-          </div>
-        </div>
-      </div>
-
-      {tenantCode ? (
-        <div className='rounded-2xl border bg-muted/30 px-4 py-3 text-sm text-muted-foreground'>
-          Link ini terkunci untuk tenant <span className='font-medium text-foreground'>{tenantCode}</span>.
-        </div>
-      ) : null}
-      <div className='grid gap-4'>
-        <Card>
-          <CardHeader>
-            <CardTitle>Buat Booking</CardTitle>
-            <CardDescription>Mulai dari memilih tanggal kunjungan, lalu pilih layanan dan isi data pengunjung.</CardDescription>
-          </CardHeader>
-          <CardContent>
+        </CardHeader>
+        <CardContent className='px-3.5 pb-3 pt-1.5 sm:px-4 sm:pb-3.5'>
             <Form {...form}>
-              <form onSubmit={form.handleSubmit((values) => {
-                const isValid = validateDynamicBookingFields(values, bookingFieldMap, form.setError, form.clearErrors)
-                if (!isValid) {
-                  return
-                }
+              <form
+                onSubmit={form.handleSubmit((values) => {
+                  const isValid = validateDynamicBookingFields(values, bookingFieldMap, form.setError, form.clearErrors)
+                  if (!isValid) {
+                    return
+                  }
+                  bookingMutation.mutate(values)
+                })}
+                className='space-y-3.5'
+              >
+                {currentStep === 1 ? (
+                  <>
+                    <FormField control={form.control} name='booking_date' render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Tanggal kunjungan</FormLabel>
+                        <FormControl><Input type='date' min={today} className='h-11 rounded-xl border-sky-100 bg-sky-50/60 text-sm' {...field} /></FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )} />
+                    <FormField control={form.control} name='service_id' render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Layanan</FormLabel>
+                        <FormControl>
+                          <div className='grid gap-2'>
+                            {availabilityQuery.isLoading ? (
+                              <div className='rounded-xl border border-dashed border-sky-200 bg-sky-50/60 p-4 text-sm text-slate-500'>Memuat layanan...</div>
+                            ) : availableServices.length === 0 ? (
+                              <div className='rounded-xl border border-dashed border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-800'>Tidak ada layanan yang tersedia pada tanggal ini.</div>
+                            ) : (
+                              availableServices.map((service) => {
+                                const bookingRemaining = service.remaining.booking_remaining
+                                const bookingQuota = service.effective_quota.booking_quota
+                                const isClosed = !((service.weekly_schedule ?? []).find((day) => day.weekday === getBookingWeekday(bookingDate))?.is_open ?? true)
+                                const isFull = bookingRemaining !== null && bookingRemaining <= 0
+                                const isDisabled = isClosed || isFull
+                                const isSelected = field.value === String(service.service_id)
+                                const statusLabel = isClosed ? 'Tutup' : isFull ? 'Penuh' : 'Tersedia'
 
-                bookingMutation.mutate(values)
-              })} className='grid gap-4 md:grid-cols-2'>
-                <div className='md:col-span-2 rounded-2xl border bg-muted/20 p-4'>
-                  <p className='text-sm font-medium text-foreground'>1. Pilih tanggal kunjungan</p>
-                  <p className='mt-1 text-sm text-muted-foreground'>Tanggal kunjungan menentukan layanan dan slot waktu yang akan ditampilkan.</p>
-                </div>
-                <FormField control={form.control} name='booking_date' render={({ field }) => (
-                  <FormItem className='md:col-span-2'>
-                    <FormLabel>Tanggal kunjungan</FormLabel>
-                    <FormControl><Input type='date' min={today} {...field} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-
-                <div className='md:col-span-2 rounded-2xl border bg-muted/20 p-4'>
-                  <p className='text-sm font-medium text-foreground'>2. Pilih layanan</p>
-                  <p className='mt-1 text-sm text-muted-foreground'>
-                    {bookingDate
-                      ? 'Pilih layanan yang ingin dibooking pada tanggal tersebut.'
-                      : 'Pilih tanggal kunjungan terlebih dahulu agar layanan bisa dipilih.'}
-                  </p>
-                </div>
-                <FormField control={form.control} name='service_id' render={({ field }) => (
-                  <FormItem className='md:col-span-2'>
-                    <FormLabel>Layanan</FormLabel>
-                    <FormControl>
-                      <div className='grid gap-3 md:grid-cols-2'>
-                        {!bookingDate ? (
-                          <div className='rounded-2xl border border-dashed p-6 text-sm text-muted-foreground'>
-                            Pilih tanggal kunjungan terlebih dahulu.
-                          </div>
-                        ) : availabilityQuery.isLoading ? (
-                          <div className='rounded-2xl border border-dashed p-6 text-sm text-muted-foreground'>
-                            Memuat layanan yang tersedia...
-                          </div>
-                        ) : availableServices.length === 0 ? (
-                          <div className='rounded-2xl border border-dashed p-6 text-sm text-muted-foreground'>
-                            Tidak ada layanan booking yang tersedia pada tanggal ini.
-                          </div>
-                        ) : (
-                          availableServices.map((service) => {
-                            const bookingRemaining = service.remaining.booking_remaining
-                            const bookingQuota = service.effective_quota.booking_quota
-                            const isClosed = !((service.weekly_schedule ?? []).find((day) => day.weekday === getBookingWeekday(bookingDate))?.is_open ?? true)
-                            const isFull = bookingRemaining !== null && bookingRemaining <= 0
-                            const isDisabled = isClosed || isFull
-                            const isSelected = field.value === String(service.service_id)
-
-                            return (
-                              <button
-                                key={service.service_id}
-                                type='button'
-                                disabled={isDisabled}
-                                className={`w-full overflow-hidden rounded-[1.75rem] text-left shadow-sm transition ring-1 ${isSelected ? 'ring-primary' : 'ring-border'} ${isDisabled ? 'cursor-not-allowed opacity-60' : 'hover:-translate-y-0.5 hover:ring-primary/50'}`}
-                                onClick={() => field.onChange(String(service.service_id))}
-                              >
-                                <div className='grid min-h-36 grid-cols-[1.25fr,1fr] bg-white'>
-                                  <div className='flex flex-col justify-between p-5'>
-                                    <div>
-                                      <p className='text-2xl font-semibold tracking-tight'>{service.service_name}</p>
-                                      <p className='mt-2 text-sm text-muted-foreground'>{service.service_code} | {service.queue_mode}</p>
-                                    </div>
-                                    <div className='space-y-1 text-sm text-muted-foreground'>
-                                      <p>1 sesi waktu</p>
-                                      <p>{service.estimated_service_minutes ?? 30} menit per kunjungan</p>
-                                    </div>
-                                  </div>
-                                  <div className={`flex flex-col justify-between p-5 text-white ${isDisabled ? 'bg-slate-500' : isSelected ? 'bg-sky-700' : 'bg-sky-800'}`}>
-                                    <div className='flex items-start justify-between gap-3'>
-                                      <div className='space-y-2'>
-                                        <p className='text-sm font-medium text-white/85'>Total Slot Tersedia</p>
-                                        <div className='flex items-end gap-1'>
-                                          <span className='text-5xl font-semibold leading-none'>{bookingRemaining ?? bookingQuota}</span>
-                                          <span className='pb-1 text-lg font-medium text-white/80'>/{bookingQuota > 0 ? bookingQuota : '∞'}</span>
+                                return (
+                                  <button
+                                    key={service.service_id}
+                                    type='button'
+                                    disabled={isDisabled}
+                                    className={`group w-full rounded-xl border px-3 py-2.5 text-left transition ${isSelected ? 'shadow-[0_4px_12px_rgba(37,99,235,0.08)]' : 'border-slate-200 bg-white hover:bg-slate-50'} ${isDisabled ? 'cursor-not-allowed opacity-60' : ''}`}
+                                    style={isSelected ? { borderColor: hexToRgba(primaryColor, 0.5), backgroundColor: hexToRgba(accentColor, 0.08) } : undefined}
+                                    onClick={() => field.onChange(String(service.service_id))}
+                                  >
+                                    <div className='grid grid-cols-[1fr_auto] gap-2.5 items-center'>
+                                      <div className='min-w-0'>
+                                        <div className='flex flex-wrap items-center gap-2'>
+                                          <span
+                                            className='inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500'
+                                            style={isSelected ? { backgroundColor: hexToRgba(primaryColor, 0.12), color: primaryColor } : undefined}
+                                          >
+                                            {service.service_code}
+                                          </span>
+                                          <span className='text-[11px] text-slate-400'>{formatTimeRange(service)}</span>
+                                          <span
+                                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                              isClosed
+                                                ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                                : isFull
+                                                  ? 'border-amber-200 bg-amber-50 text-amber-700'
+                                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                            }`}
+                                          >
+                                            {statusLabel}
+                                          </span>
                                         </div>
+                                        <p className='mt-1 truncate text-sm font-semibold text-slate-950'>{service.service_name}</p>
+                                        <p className='mt-1 text-[11px] text-slate-400'>
+                                          {isClosed ? 'Tutup pada tanggal ini' : isFull ? 'Kuota booking hari ini habis' : 'Masih bisa dibooking'}
+                                        </p>
                                       </div>
-                                      <ChevronRight className='mt-1 size-5 shrink-0 text-white/80' />
-                                    </div>
-                                    <div className='space-y-2'>
-                                      <p className='text-xs text-white/80'>{isClosed ? 'Tutup pada tanggal ini' : isFull ? 'Kuota penuh' : `${formatTimeRange(service)} WIB`}</p>
-                                      {!isClosed && !isFull ? (
-                                        <div className='flex items-center gap-1 text-xs font-medium text-white'>
-                                          <TicketCheck className='size-4' />
-                                          Tersedia
+                                      {!isClosed ? (
+                                        <div className={`rounded-lg px-2.5 py-2 text-right ${isSelected ? 'bg-white' : 'bg-slate-50'}`} style={isSelected ? { boxShadow: `inset 0 0 0 1px ${hexToRgba(primaryColor, 0.16)}` } : undefined}>
+                                          <p className='text-[10px] uppercase tracking-[0.16em] text-slate-400'>Sisa Kuota</p>
+                                          <p className='mt-1 text-base font-semibold leading-none text-slate-950'>
+                                            {bookingRemaining ?? bookingQuota}
+                                            <span className='ml-1 text-xs font-medium text-slate-500'>/ {bookingQuota > 0 ? bookingQuota : 'Tak terbatas'}</span>
+                                          </p>
                                         </div>
                                       ) : null}
-                                      {isSelected ? <Badge className='w-fit bg-white text-sky-800 hover:bg-white'>Dipilih</Badge> : null}
                                     </div>
-                                  </div>
-                                </div>
-                              </button>
-                            )
-                          })
-                        )}
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                {bookingDate && selectedService ? (
+                                  </button>
+                                )
+                              })
+                            )}
+                          </div>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )} />
+                    {selectedService && (!hasAutoSlot || isClosedDay) ? (
+                        <div className='rounded-xl border border-amber-200 bg-[linear-gradient(180deg,#fffbeb_0%,#fff7ed_100%)] px-3 py-2.5 text-sm text-amber-800'>
+                          Layanan ini belum bisa dibooking pada tanggal yang dipilih. Silakan pilih tanggal atau layanan lain.
+                        </div>
+                    ) : null}
+                    <div className='flex justify-end pt-0.5'>
+                      <Button type='button' className='rounded-xl px-5' onClick={handleContinueToStep2} style={{ backgroundColor: primaryColor }}>
+                        Lanjut
+                      </Button>
+                    </div>
+                  </>
+                ) : null}
+
+                {currentStep === 2 ? (
                   <>
-                <div className='md:col-span-2 rounded-[1.75rem] border bg-slate-50 p-5'>
-                  <p className='text-sm font-medium text-foreground'>3. Isi data pengunjung</p>
-                  <p className='mt-1 text-sm text-muted-foreground'>Lengkapi data sesuai layanan yang dipilih, lalu tentukan jam kunjungan.</p>
-                </div>
-                <FormField control={form.control} name='visitor_name' render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Nama</FormLabel>
-                    <FormControl><Input className='h-12 rounded-2xl bg-white' placeholder='Nama Anda' {...field} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                {isBookingFieldEnabled(bookingFieldMap, 'visitor_phone') ? (
-                  <FormField control={form.control} name='visitor_phone' render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{getBookingFieldLabel(bookingFieldMap, 'visitor_phone')}{isBookingFieldRequired(bookingFieldMap, 'visitor_phone') ? ' *' : ''}</FormLabel>
-                      <FormControl><Input className='h-12 rounded-2xl bg-white' placeholder='08xxxxxxxxxx' {...field} /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
+                    <div className='rounded-xl border border-sky-100 bg-[linear-gradient(180deg,#f0f9ff_0%,#ffffff_100%)] p-3 text-sm text-slate-600'>
+                      <p className='font-medium text-slate-900'>{selectedService?.service_name}</p>
+                      <p>{selectedDateLabel}</p>
+                    </div>
+                    <div className='grid gap-2.5'>
+                      <FormField control={form.control} name='visitor_name' render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Nama</FormLabel>
+                          <FormControl><Input className='h-11 rounded-xl border-sky-100 bg-white text-sm' placeholder='Nama Anda' {...field} /></FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )} />
+                      {isBookingFieldEnabled(bookingFieldMap, 'visitor_phone') ? (
+                        <FormField control={form.control} name='visitor_phone' render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{getBookingFieldLabel(bookingFieldMap, 'visitor_phone')}{isBookingFieldRequired(bookingFieldMap, 'visitor_phone') ? ' *' : ''}</FormLabel>
+                          <FormControl><Input className='h-11 rounded-xl border-sky-100 bg-white text-sm' placeholder='08xxxxxxxxxx' {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                      ) : null}
+                      {isBookingFieldEnabled(bookingFieldMap, 'visitor_email') ? (
+                        <FormField control={form.control} name='visitor_email' render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{getBookingFieldLabel(bookingFieldMap, 'visitor_email')}{isBookingFieldRequired(bookingFieldMap, 'visitor_email') ? ' *' : ''}</FormLabel>
+                            <FormControl><Input className='h-11 rounded-xl border-sky-100 bg-white text-sm' placeholder='nama@email.test' {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                      ) : null}
+                      {isBookingFieldEnabled(bookingFieldMap, 'notes') ? (
+                        <FormField control={form.control} name='notes' render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{getBookingFieldLabel(bookingFieldMap, 'notes')}{isBookingFieldRequired(bookingFieldMap, 'notes') ? ' *' : ''}</FormLabel>
+                            <FormControl><Textarea className='min-h-24 rounded-xl border-sky-100 bg-white text-sm' placeholder='Catatan tambahan bila diperlukan' {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                      ) : null}
+                    </div>
+                    <div className='flex items-center justify-between gap-3 pt-0.5'>
+                      <Button type='button' variant='outline' className='rounded-xl' onClick={() => setCurrentStep(1)}>Kembali</Button>
+                      <Button type='button' className='rounded-xl px-5' onClick={handleContinueToStep3} style={{ backgroundColor: primaryColor }}>
+                        Lanjut
+                      </Button>
+                    </div>
+                  </>
                 ) : null}
-                {isBookingFieldEnabled(bookingFieldMap, 'visitor_email') ? (
-                  <FormField control={form.control} name='visitor_email' render={({ field }) => (
-                    <FormItem className='md:col-span-2'>
-                      <FormLabel>{getBookingFieldLabel(bookingFieldMap, 'visitor_email')}{isBookingFieldRequired(bookingFieldMap, 'visitor_email') ? ' *' : ''}</FormLabel>
-                      <FormControl><Input className='h-12 rounded-2xl bg-white' placeholder='nama@email.test' {...field} /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
-                ) : null}
-                <div className='rounded-[1.5rem] border bg-white p-4 text-sm text-muted-foreground'>
-                  <div className='mb-2 flex items-center gap-2 text-foreground'><Clock3 className='size-4 text-primary' />Jam operasional</div>
-                  <p>{selectedService ? (isClosedDay ? 'Tutup' : `${businessHours.start} - ${businessHours.end}`) : 'Pilih layanan terlebih dahulu'}</p>
-                  <p className='mt-1 text-xs'>Slot waktu di bawah disesuaikan dengan durasi layanan dan jam operasional.</p>
-                  <p className='mt-1 text-xs'>Hari tutup: {formatClosedWeekdays(selectedService)}</p>
-                </div>
-                <FormField control={form.control} name='slot_start_time' render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Jam mulai</FormLabel>
-                    <FormControl><Input type='time' min={businessHours.start} max={businessHours.end} className='h-12 rounded-2xl bg-white' disabled={!selectedService || isClosedDay} {...field} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <FormField control={form.control} name='slot_end_time' render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Jam selesai</FormLabel>
-                    <FormControl><Input type='time' min={businessHours.start} max={businessHours.end} className='h-12 rounded-2xl bg-white' disabled={!selectedService || isClosedDay} {...field} /></FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
-                <div className='md:col-span-2 rounded-[1.5rem] border bg-white p-4'>
-                  <div className='flex items-center gap-2 text-sm font-medium text-foreground'>
-                    <CalendarDays className='size-4 text-primary' />
-                    Pilihan waktu
-                  </div>
-                  <p className='mt-2 text-sm text-muted-foreground'>{availabilityHint}</p>
-                  <div className='mt-3 flex flex-wrap gap-2'>
-                    {slotSuggestions.length === 0 ? (
-                      <div className='flex items-center gap-2 text-sm text-amber-700'>
-                        <AlertCircle className='size-4' />
-                        {isClosedDay
-                          ? 'Layanan tidak melayani pada hari yang dipilih.'
-                          : 'Tidak ada waktu yang tersedia dalam jam operasional untuk durasi layanan ini.'}
+
+                {currentStep === 3 ? (
+                  <>
+                    <div className='space-y-2'>
+                      <div className='rounded-xl border border-sky-100 bg-[linear-gradient(180deg,#f8fbff_0%,#ffffff_100%)] p-3'>
+                        <p className='text-xs uppercase tracking-[0.16em] text-slate-400'>Tanggal</p>
+                        <p className='mt-1 font-medium text-slate-950'>{selectedDateLabel}</p>
                       </div>
-                    ) : (
-                      slotSuggestions.map((slot) => {
-                        const isSelected = slot.start === slotStartTime
-                        return (
-                          <Button
-                            key={`${slot.start}-${slot.end}`}
-                            type='button'
-                            variant={isSelected ? 'default' : 'outline'}
-                            size='sm'
-                            disabled={slot.disabled}
-                            onClick={() => {
-                              form.setValue('slot_start_time', slot.start, { shouldDirty: true })
-                              form.setValue('slot_end_time', slot.end, { shouldDirty: true })
-                            }}
-                          >
-                            {slot.start} - {slot.end}
-                          </Button>
-                        )
-                      })
-                    )}
-                  </div>
-                </div>
-                {isBookingFieldEnabled(bookingFieldMap, 'notes') ? (
-                  <FormField control={form.control} name='notes' render={({ field }) => (
-                    <FormItem className='md:col-span-2'>
-                      <FormLabel>{getBookingFieldLabel(bookingFieldMap, 'notes')}{isBookingFieldRequired(bookingFieldMap, 'notes') ? ' *' : ''}</FormLabel>
-                      <FormControl><Textarea className='min-h-28 rounded-2xl bg-white' placeholder='Catatan tambahan bila diperlukan' {...field} /></FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
+                      <div className='rounded-xl border border-indigo-100 bg-[linear-gradient(180deg,#eef2ff_0%,#ffffff_100%)] p-3'>
+                        <p className='text-xs uppercase tracking-[0.16em] text-slate-400'>Layanan</p>
+                        <p className='mt-1 font-medium text-slate-950'>{selectedService?.service_name ?? '-'}</p>
+                        <p className='mt-1 text-sm text-slate-500'>{selectedServiceRemaining ?? selectedServiceQuota} slot tersisa</p>
+                      </div>
+                      <div className='rounded-xl border border-emerald-100 bg-[linear-gradient(180deg,#ecfdf5_0%,#ffffff_100%)] p-3'>
+                        <p className='text-xs uppercase tracking-[0.16em] text-slate-400'>Data pengunjung</p>
+                        <p className='mt-1 font-medium text-slate-950'>{form.getValues('visitor_name') || '-'}</p>
+                        {isBookingFieldEnabled(bookingFieldMap, 'visitor_phone') && form.getValues('visitor_phone') ? <p className='mt-1 text-sm text-slate-600'>{form.getValues('visitor_phone')}</p> : null}
+                        {isBookingFieldEnabled(bookingFieldMap, 'visitor_email') && form.getValues('visitor_email') ? <p className='mt-1 text-sm text-slate-600'>{form.getValues('visitor_email')}</p> : null}
+                        {isBookingFieldEnabled(bookingFieldMap, 'notes') && form.getValues('notes') ? <p className='mt-1 text-sm text-slate-600'>{form.getValues('notes')}</p> : null}
+                      </div>
+                    </div>
+                    <div className='flex items-center justify-between gap-3 pt-0.5'>
+                      <Button type='button' variant='outline' className='rounded-xl' onClick={() => setCurrentStep(2)}>Kembali</Button>
+                      <Button type='submit' className='rounded-xl px-5' disabled={bookingMutation.isPending || !canContinueToStep2} style={{ backgroundColor: primaryColor }}>
+                        {bookingMutation.isPending ? 'Menyimpan...' : 'Simpan booking'}
+                      </Button>
+                    </div>
+                  </>
                 ) : null}
-                <div className='md:col-span-2'>
-                  <Button type='submit' className='h-12 w-full rounded-2xl text-base font-semibold md:w-auto' disabled={bookingMutation.isPending || !bookingDate || !selectedService || isClosedDay}>Simpan booking</Button>
-                </div>
+
+                {currentStep === 4 && booked ? (
+                  <>
+                    <div className='space-y-3 print:space-y-2.5'>
+                      <div className='rounded-xl border border-emerald-200 bg-[linear-gradient(180deg,#ecfdf5_0%,#f0fdf4_100%)] p-3 text-emerald-950 print:border-black print:bg-white'>
+                        <div className='flex items-center gap-3'>
+                          <CheckCircle2 className='size-5 text-emerald-700 print:text-black' />
+                          <div>
+                            <p className='font-semibold'>Booking berhasil</p>
+                            <p className='text-sm text-emerald-900/80 print:text-black'>Tunjukkan tiket ini saat check-in.</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className='rounded-[1.1rem] border-2 border-dashed border-sky-200 bg-[linear-gradient(180deg,#ffffff_0%,#f8fbff_100%)] p-3.5 shadow-[0_8px_20px_rgba(14,165,233,0.06)] print:border-black print:shadow-none'>
+                        <div className='border-b border-dashed border-slate-200 pb-3 print:border-black'>
+                          <p className='text-xs uppercase tracking-[0.16em] text-slate-400 print:text-black'>Tiket Booking</p>
+                          <p className='mt-2 text-2xl font-semibold text-slate-950'>{booked.booking_code}</p>
+                        </div>
+                        <div className='mt-3 grid gap-2.5 text-sm text-slate-700 print:text-black'>
+                          <div>
+                            <p className='text-xs uppercase tracking-[0.16em] text-slate-400 print:text-black'>Tenant</p>
+                            <p className='mt-1 font-medium'>{tenantLabel}</p>
+                          </div>
+                          <div>
+                            <p className='text-xs uppercase tracking-[0.16em] text-slate-400 print:text-black'>Layanan</p>
+                            <p className='mt-1 font-medium'>{booked.service?.name ?? selectedService?.service_name ?? '-'}</p>
+                          </div>
+                          <div>
+                            <p className='text-xs uppercase tracking-[0.16em] text-slate-400 print:text-black'>Tanggal Kunjungan</p>
+                            <p className='mt-1 font-medium'>{selectedDateLabel}</p>
+                          </div>
+                          <div>
+                            <p className='text-xs uppercase tracking-[0.16em] text-slate-400 print:text-black'>Nama Pengunjung</p>
+                            <p className='mt-1 font-medium'>{form.getValues('visitor_name') || '-'}</p>
+                          </div>
+                          <div>
+                            <p className='text-xs uppercase tracking-[0.16em] text-slate-400 print:text-black'>Waktu Booking</p>
+                            <p className='mt-1 font-medium'>{new Date(booked.slot_start_at).toLocaleString('id-ID')}</p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className='flex items-center justify-between gap-3 print:hidden'>
+                      <Button type='button' variant='outline' className='rounded-xl' onClick={() => setCurrentStep(3)}>
+                        Kembali
+                      </Button>
+                      <Button type='button' className='rounded-xl px-5' onClick={handlePrintTicket} style={{ backgroundColor: primaryColor }}>
+                        <Printer className='size-4' />
+                        Cetak tiket
+                      </Button>
+                    </div>
                   </>
                 ) : null}
               </form>
             </Form>
           </CardContent>
         </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Hasil Booking</CardTitle>
-            <CardDescription>Kode booking akan ditampilkan di sini setelah berhasil.</CardDescription>
-          </CardHeader>
-          <CardContent className='space-y-4'>
-            {selectedService ? (
-              <div className='rounded-2xl border bg-muted/30 p-4 text-sm text-muted-foreground'>
-                <div className='mb-2 flex items-center gap-2 text-foreground'><Clock3 className='size-4 text-primary' />Ringkasan layanan</div>
-                <div className='flex items-center justify-between gap-3'>
-                  <p>Layanan: {selectedService.service_name}</p>
-                  <Badge variant='outline'>{selectedService.queue_mode}</Badge>
-                </div>
-                <p>Estimasi durasi: {estimatedMinutes} menit</p>
-                <p>Tanggal kunjungan: {bookingDate ? formatDateLabel(bookingDate) : '-'}</p>
-                <p>Waktu terpilih: {slotStartTime || '-'} {selectedSlotSuggestion ? `- ${selectedSlotSuggestion.end}` : ''}</p>
-                <p>Kuota booking: {selectedService.effective_quota.booking_quota || 'Tanpa batas'}</p>
-                <p>Sisa booking: {selectedService.remaining.booking_remaining ?? 'Tanpa batas'}</p>
-                <p>Hari tutup: {formatClosedWeekdays(selectedService)}</p>
-              </div>
-            ) : null}
-            {booked ? (
-              <>
-                <div className='rounded-2xl border bg-emerald-50 p-6 text-emerald-950'>
-                  <div className='mb-3 flex items-center gap-3'><CheckCircle2 className='size-5 text-emerald-700' /><h2 className='font-semibold'>Booking berhasil</h2></div>
-                  <p className='text-sm text-emerald-900/80'>Simpan kode ini untuk check-in saat Anda datang ke lokasi.</p>
-                  <p className='mt-4 text-3xl font-semibold tracking-tight'>{booked.booking_code}</p>
-                </div>
-                <div className='rounded-2xl border p-4 text-sm text-muted-foreground'>
-                  <p>Layanan: {booked.service?.name ?? booked.service_id}</p>
-                  <p>Tanggal: {booked.booking_date}</p>
-                  <p>Mulai: {new Date(booked.slot_start_at).toLocaleString('id-ID')}</p>
-                  <p>Selesai: {new Date(booked.slot_end_at).toLocaleString('id-ID')}</p>
-                </div>
-              </>
-            ) : (
-              <div className='rounded-2xl border bg-muted/30 p-6'>
-                <div className='mb-3 flex items-center gap-3'><CalendarDays className='size-5 text-primary' /><h2 className='font-semibold'>Booking tersedia</h2></div>
-                <p className='text-sm text-muted-foreground'>Pilih layanan, tentukan tanggal dan waktu kunjungan, lalu simpan booking untuk mendapatkan kode kunjungan.</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
     </PageShell>
   )
-}
-
-function formatClosedWeekdays(service: ServiceDailyQuotaRecord | null) {
-  if (!service) {
-    return 'Belum dipilih'
-  }
-
-  const closedDays = (service.weekly_schedule ?? []).filter((day) => !day.is_open)
-
-  if (closedDays.length === 0) {
-    return 'Tidak ada'
-  }
-
-  return closedDays
-    .map((day) => day.label)
-    .join(', ')
 }
 
 function formatTimeRange(service: ServiceDailyQuotaRecord) {
@@ -544,6 +639,20 @@ function formatTenantDisplayName(tenantCode: string) {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
     .join(' ')
+}
+
+function hexToRgba(hex: string, alpha: number) {
+  const normalized = hex.replace('#', '')
+  const value = normalized.length === 3
+    ? normalized.split('').map((char) => `${char}${char}`).join('')
+    : normalized
+
+  const numeric = Number.parseInt(value, 16)
+  const r = (numeric >> 16) & 255
+  const g = (numeric >> 8) & 255
+  const b = numeric & 255
+
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
 function getTenantCodeFromCurrentUrl() {
