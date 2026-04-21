@@ -29,8 +29,8 @@ export function LoginPage() {
         <CardHeader className='space-y-3'>
           <div className='flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary'><ShieldCheck className='size-6' /></div>
           <div>
-            <CardTitle>Masuk ke Sistem</CardTitle>
-            <CardDescription>Masuk menggunakan akun yang tersedia. Setelah login, sistem akan menyesuaikan menu dan halaman sesuai peran Anda.</CardDescription>
+            <CardTitle>Masuk ke Antreo</CardTitle>
+            <CardDescription>Masuk menggunakan akun yang tersedia. Setelah login, Antreo akan menyesuaikan menu dan halaman sesuai peran Anda.</CardDescription>
           </div>
         </CardHeader>
         <CardContent className='space-y-4'>

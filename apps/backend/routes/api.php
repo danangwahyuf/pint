@@ -76,6 +76,7 @@ Route::middleware('tenant.context')->group(function () {
         Route::put('/counters/{counterId}', [CounterController::class, 'update']);
         Route::delete('/counters/{counterId}', [CounterController::class, 'destroy']);
         Route::put('/display/settings', [DisplaySettingsController::class, 'update']);
+        Route::post('/display/assets', [DisplaySettingsController::class, 'uploadAsset']);
         Route::put('/public-site/settings', [PublicSiteSettingsController::class, 'update']);
         Route::post('/public-site/assets', [PublicSiteSettingsController::class, 'uploadAsset']);
         Route::get('/reports/daily', [ReportingController::class, 'daily']);

@@ -233,6 +233,7 @@ export function PublicBookingPage() {
     { id: 4, label: 'Kode Booking' },
   ] as const
   const progressPercent = (currentStep / stepItems.length) * 100
+  const showPoweredBy = publicSiteSettings?.show_powered_by ?? true
 
   function handlePrintTicket() {
     if (typeof window !== 'undefined') {
@@ -616,6 +617,11 @@ export function PublicBookingPage() {
                 ) : null}
               </form>
             </Form>
+            {showPoweredBy ? (
+              <div className='mt-3 border-t border-slate-100 pt-3 text-center text-[11px] text-slate-400 print:hidden'>
+                Powered by <span className='font-semibold text-slate-500'>Antreo</span>
+              </div>
+            ) : null}
           </CardContent>
         </Card>
     </PageShell>

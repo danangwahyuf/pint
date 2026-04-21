@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DisplayMonitorPage } from './index'
+import { useSessionStore } from '@/stores/session-store'
 
 const toastSuccessMock = vi.fn()
 const fetchLocationsMock = vi.fn()
@@ -98,6 +99,17 @@ describe('DisplayMonitorPage', () => {
     fetchQueueTicketsMock.mockReset()
     useQueueFeedMock.mockReset()
     window.localStorage.clear()
+    useSessionStore.setState({
+      isAuthenticated: true,
+      role: 'tenant_admin',
+      accessToken: 'token',
+      tenantCode: 'DEMO-CITY',
+      tenantId: 1,
+      tenantName: 'Demo City',
+      userEmail: 'admin@demo.test',
+      userId: 1,
+      userName: 'Admin Demo',
+    })
 
     fetchLocationsMock.mockResolvedValue([
       { id: 1, code: 'MAIN', name: 'Main Hall', status: 'ACTIVE' },
@@ -109,6 +121,18 @@ describe('DisplayMonitorPage', () => {
       scope: 'tenant',
       audio_enabled: true,
       announcement_template: 'Nomor antrean {queue_code}, silakan menuju {counter_name}.',
+      screen_title: 'Layar Panggilan',
+      screen_subtitle: 'Pantau antrean yang sedang dipanggil secara realtime.',
+      template: 'CLASSIC',
+      logo_image_url: '',
+      banner_image_url: '',
+      background_image_url: '',
+      primary_color: '#0F172A',
+      accent_color: '#22C55E',
+      footer_text: '',
+      show_clock: true,
+      show_recent_calls: true,
+      show_status_panel: true,
     })
     fetchQueueTicketsMock.mockResolvedValue(queueFixture)
     useQueueFeedMock.mockReturnValue({
@@ -123,8 +147,8 @@ describe('DisplayMonitorPage', () => {
 
     expect((await screen.findAllByText('A-001')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('Counter A').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Semua lokasi').length).toBeGreaterThan(0)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Kontrol layar' }))
     fireEvent.click(screen.getByRole('button', { name: 'Uji suara' }))
 
     await waitFor(() => {
@@ -139,22 +163,47 @@ describe('DisplayMonitorPage', () => {
       scope: 'location',
       audio_enabled: false,
       announcement_template: 'Custom template {queue_code}',
+      screen_title: 'Layar Panggilan',
+      screen_subtitle: 'Pantau antrean yang sedang dipanggil secara realtime.',
+      template: 'CLASSIC',
+      logo_image_url: '',
+      banner_image_url: '',
+      background_image_url: '',
+      primary_color: '#0F172A',
+      accent_color: '#22C55E',
+      footer_text: '',
+      show_clock: true,
+      show_recent_calls: true,
+      show_status_panel: true,
     })
 
     renderPage()
 
     expect((await screen.findAllByText('A-001')).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Kontrol layar' }))
     fireEvent.change(screen.getByLabelText('Location scope'), { target: { value: '2' } })
     fireEvent.change(screen.getByPlaceholderText('Nomor antrean {queue_code}{service_suffix}, silakan menuju {counter_name}.'), {
       target: { value: 'Custom template {queue_code}' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Aktif' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan pengaturan' }))
+    fireEvent.click(screen.getByRole('button', { name: /Aktif|Nonaktif/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan' }))
 
     await waitFor(() => {
       expect(updateDisplaySettingsMock).toHaveBeenCalledWith({
         location_id: 2,
         announcement_template: 'Custom template {queue_code}',
+        screen_title: 'Layar Panggilan',
+        screen_subtitle: 'Pantau antrean yang sedang dipanggil secara realtime.',
+        template: 'CLASSIC',
+        logo_image_url: '',
+        banner_image_url: '',
+        background_image_url: '',
+        primary_color: '#0F172A',
+        accent_color: '#22C55E',
+        footer_text: '',
+        show_clock: true,
+        show_recent_calls: true,
+        show_status_panel: true,
         audio_enabled: false,
       })
     })

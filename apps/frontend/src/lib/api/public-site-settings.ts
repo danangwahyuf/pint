@@ -19,6 +19,7 @@ export type PublicSiteSettings = {
   contact_phone: string | null
   address: string | null
   operational_info: string | null
+  show_powered_by: boolean
 }
 
 export type PublicSiteAssetUploadResult = {
@@ -41,6 +42,7 @@ export type PublicSiteSettingsFormValues = {
   contact_phone: string
   address: string
   operational_info: string
+  show_powered_by: boolean
 }
 
 export const publicSiteTemplates: Array<{ value: PublicSiteTemplate; label: string; description: string }> = [
@@ -92,6 +94,7 @@ export function getDefaultPublicSiteSettingsFormValues(): PublicSiteSettingsForm
     contact_phone: '',
     address: '',
     operational_info: '',
+    show_powered_by: true,
   }
 }
 
@@ -110,6 +113,7 @@ export function mapPublicSiteSettingsToFormValues(settings: PublicSiteSettings):
     contact_phone: settings.contact_phone ?? '',
     address: settings.address ?? '',
     operational_info: settings.operational_info ?? '',
+    show_powered_by: settings.show_powered_by,
   }
 }
 
@@ -128,6 +132,7 @@ function mapPublicSiteSettingsPayload(payload: PublicSiteSettingsFormValues) {
     contact_phone: nullableTrim(payload.contact_phone),
     address: nullableTrim(payload.address),
     operational_info: nullableTrim(payload.operational_info),
+    show_powered_by: payload.show_powered_by,
   }
 }
 

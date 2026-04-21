@@ -41,6 +41,7 @@ class PublicSiteSettingsController extends Controller
             'contact_phone' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:255'],
             'operational_info' => ['nullable', 'string', 'max:255'],
+            'show_powered_by' => ['nullable', 'boolean'],
         ]);
 
         $tenant = $this->findTenant($request);
@@ -64,6 +65,7 @@ class PublicSiteSettingsController extends Controller
             'contact_phone' => $this->nullableTrim($payload['contact_phone'] ?? null),
             'address' => $this->nullableTrim($payload['address'] ?? null),
             'operational_info' => $this->nullableTrim($payload['operational_info'] ?? null),
+            'show_powered_by' => (bool) ($payload['show_powered_by'] ?? true),
         ]);
 
         $tenant->forceFill([
@@ -149,6 +151,7 @@ class PublicSiteSettingsController extends Controller
             'contact_phone' => $tenant->contact_phone,
             'address' => null,
             'operational_info' => null,
+            'show_powered_by' => true,
         ];
 
         $settings = array_merge($defaults, is_array($configured) ? $configured : []);
@@ -170,6 +173,7 @@ class PublicSiteSettingsController extends Controller
             'contact_phone' => $settings['contact_phone'],
             'address' => $settings['address'],
             'operational_info' => $settings['operational_info'],
+            'show_powered_by' => (bool) $settings['show_powered_by'],
         ];
     }
 

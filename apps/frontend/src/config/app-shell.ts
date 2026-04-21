@@ -98,6 +98,14 @@ export const appPageDefinitions: AppPageDefinition[] = [
   },
   {
     module: 'admin',
+    title: 'Layar Panggilan',
+    path: '/admin/display',
+    layout: 'admin-template',
+    usesAdminTemplate: true,
+    notes: 'Konfigurasi desain layar panggil, panel yang tampil, dan pengumuman suara display.',
+  },
+  {
+    module: 'admin',
     title: 'Situs Publik',
     path: '/admin/public-site',
     layout: 'admin-template',
@@ -235,13 +243,13 @@ export const reusableComponentRegistry: ReusableComponentDefinition[] = [
 
 export const sidebarData: SidebarData = {
   user: {
-    name: 'Demo Tenant Admin',
+    name: 'Admin Antreo',
     email: 'tenant.admin@demo.test',
     avatar: '/avatars/shadcn.jpg',
   },
   teams: [
-    { name: 'Queue Platform', logo: Command, plan: 'Platform Ops' },
-    { name: 'Demo City Tenant', logo: GalleryVerticalEnd, plan: 'Public Service' },
+    { name: 'Antreo', logo: Command, plan: 'Platform Ops' },
+    { name: 'Demo City', logo: GalleryVerticalEnd, plan: 'Public Service' },
   ],
   navGroups: [
     {
@@ -268,7 +276,7 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Panel Petugas', url: '/officer', icon: Settings2 },
         { title: 'Kiosk', url: '/kiosk', icon: WavesLadder },
-        { title: 'Layar Panggilan', url: '/display', icon: MonitorPlay },
+        { title: 'Layar Panggilan', url: '/admin/display', icon: MonitorPlay },
       ],
     },
   ],

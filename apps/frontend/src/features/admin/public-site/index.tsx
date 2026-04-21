@@ -28,6 +28,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useSessionStore } from '@/stores/session-store'
 
@@ -45,6 +46,7 @@ const publicSiteSettingsSchema = z.object({
   contact_phone: z.string(),
   address: z.string(),
   operational_info: z.string(),
+  show_powered_by: z.boolean(),
 })
 
 export function AdminPublicSitePage() {
@@ -113,6 +115,7 @@ export function AdminPublicSitePage() {
   const contactPhone = form.watch('contact_phone')
   const address = form.watch('address')
   const operationalInfo = form.watch('operational_info')
+  const showPoweredBy = form.watch('show_powered_by')
   const showBrandFields = template === 'BANNER' || template === 'FORMAL'
   const showColorFields = template !== 'MINIMAL'
   const showInformationFields = template === 'INFORMATION' || template === 'FORMAL'
@@ -218,6 +221,24 @@ export function AdminPublicSitePage() {
                         <FormMessage />
                       </FormItem>
                     )} />
+                  </div>
+
+                  <div className='rounded-2xl border border-slate-200 p-4'>
+                    <FormField
+                      control={form.control}
+                      name='show_powered_by'
+                      render={({ field }) => (
+                        <FormItem className='flex items-center justify-between gap-4'>
+                          <div className='space-y-1'>
+                            <FormLabel>Tampilkan powered by Antreo</FormLabel>
+                            <p className='text-sm text-slate-500'>Tampilkan label kecil branding Antreo di bagian bawah situs publik.</p>
+                          </div>
+                          <FormControl>
+                            <Switch checked={field.value} onCheckedChange={field.onChange} />
+                          </FormControl>
+                        </FormItem>
+                      )}
+                    />
                   </div>
 
                   {showBrandFields ? (
@@ -393,6 +414,7 @@ export function AdminPublicSitePage() {
                 contactPhone={contactPhone}
                 address={address}
                 operationalInfo={operationalInfo}
+                showPoweredBy={showPoweredBy}
                 services={previewServices}
               />
 
@@ -459,6 +481,7 @@ function PublicSiteLivePreview({
   contactPhone,
   address,
   operationalInfo,
+  showPoweredBy,
   services,
 }: {
   template: PublicSiteSettingsFormValues['template']
@@ -474,6 +497,7 @@ function PublicSiteLivePreview({
   contactPhone: string
   address: string
   operationalInfo: string
+  showPoweredBy: boolean
   services: ServiceRecord[]
 }) {
   const [previewStep, setPreviewStep] = useState<1 | 2 | 3 | 4>(1)
@@ -729,6 +753,11 @@ function PublicSiteLivePreview({
               </div>
             </div>
           </div>
+          {showPoweredBy ? (
+            <div className='mt-3 border-t border-slate-100 pt-3 text-center text-[11px] text-slate-400'>
+              Powered by <span className='font-semibold text-slate-500'>Antreo</span>
+            </div>
+          ) : null}
           </div>
         </div>
       </div>

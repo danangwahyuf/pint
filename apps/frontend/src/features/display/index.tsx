@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BellRing, MonitorSpeaker, Repeat2, Save, Volume2, VolumeX, WavesLadder } from 'lucide-react'
+import { Maximize, Minimize, Repeat2, Save, Settings2, Volume2, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
 import { LocationSelect } from '@/features/admin/components/location-select'
 import { useQueueFeed } from '@/hooks/use-queue-feed'
@@ -9,8 +9,17 @@ import { fetchDisplaySettings, updateDisplaySettings } from '@/lib/api/display-s
 import { fetchQueueTickets } from '@/lib/api/queue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { useSessionStore } from '@/stores/session-store'
+import { DisplayScreen } from './screen'
 
 const today = new Date().toISOString().slice(0, 10)
 const defaultAnnouncementTemplate =
@@ -59,7 +68,8 @@ function buildAnnouncementText(
 
 async function playAnnouncementTone() {
   const AudioContextClass =
-    window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    window.AudioContext ??
+    (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
 
   if (!AudioContextClass) {
     return
@@ -114,14 +124,25 @@ function speakAnnouncement(text: string) {
 
 export function DisplayMonitorPage() {
   const queryClient = useQueryClient()
+  const role = useSessionStore((state) => state.role)
+  const isAdminViewer = role === 'tenant_admin' || role === 'super_admin'
+  const isDisplayOperator = role === 'display_operator'
   const [selectedLocationId, setSelectedLocationId] = useState<number | null>(null)
   const [audioEnabled, setAudioEnabled] = useState(false)
   const [announcementTemplate, setAnnouncementTemplate] = useState(defaultAnnouncementTemplate)
+  const [displayTemplate, setDisplayTemplate] = useState<'CLASSIC' | 'FOCUS' | 'FORMAL' | 'BROADCAST'>('CLASSIC')
   const [lastAnnouncement, setLastAnnouncement] = useState<string | null>(null)
   const [isTestingAudio, setIsTestingAudio] = useState(false)
   const [isRepeatingAudio, setIsRepeatingAudio] = useState(false)
   const [repeatingQueueId, setRepeatingQueueId] = useState<number | null>(null)
+  const [controlPanelOpen, setControlPanelOpen] = useState(false)
+  const [focusMode, setFocusMode] = useState(isDisplayOperator)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const announcedEventIdsRef = useRef<Set<number>>(new Set())
+
+  useEffect(() => {
+    setFocusMode(isDisplayOperator)
+  }, [isDisplayOperator])
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -151,7 +172,8 @@ export function DisplayMonitorPage() {
   }, [selectedLocationId])
 
   const locationsQuery = useQuery({ queryKey: ['locations', 'display'], queryFn: fetchLocations })
-  const selectedLocation = (locationsQuery.data ?? []).find((location) => location.id === selectedLocationId) ?? null
+  const selectedLocation =
+    (locationsQuery.data ?? []).find((location) => location.id === selectedLocationId) ?? null
   const hasSpeechSupport = supportsSpeechSynthesis()
 
   const displaySettingsQuery = useQuery({
@@ -159,13 +181,32 @@ export function DisplayMonitorPage() {
     queryFn: () => fetchDisplaySettings(selectedLocationId),
   })
 
+  const displaySettings = displaySettingsQuery.data
+  const screenTitle = displaySettings?.screen_title ?? 'Layar Panggilan'
+  const screenSubtitle =
+    displaySettings?.screen_subtitle ?? 'Pantau antrean yang sedang dipanggil secara realtime.'
+  const template = displaySettings?.template ?? displayTemplate
+  const logoImageUrl = displaySettings?.logo_image_url ?? ''
+  const bannerImageUrl = displaySettings?.banner_image_url ?? ''
+  const backgroundImageUrl = displaySettings?.background_image_url ?? ''
+  const primaryColor = displaySettings?.primary_color ?? '#0F172A'
+  const accentColor = displaySettings?.accent_color ?? '#22C55E'
+  const footerText = displaySettings?.footer_text ?? ''
+  const showClock = displaySettings?.show_clock ?? true
+  const showRecentCalls = displaySettings?.show_recent_calls ?? true
+  const showStatusPanel = displaySettings?.show_status_panel ?? true
+  const showPoweredBy = displaySettings?.show_powered_by ?? false
+
   useEffect(() => {
     if (!displaySettingsQuery.data) {
       return
     }
 
     setAudioEnabled(displaySettingsQuery.data.audio_enabled)
-    setAnnouncementTemplate(displaySettingsQuery.data.announcement_template || defaultAnnouncementTemplate)
+    setAnnouncementTemplate(
+      displaySettingsQuery.data.announcement_template || defaultAnnouncementTemplate
+    )
+    setDisplayTemplate(displaySettingsQuery.data.template)
   }, [displaySettingsQuery.data])
 
   const saveSettingsMutation = useMutation({
@@ -174,6 +215,18 @@ export function DisplayMonitorPage() {
         location_id: selectedLocationId,
         announcement_template: announcementTemplate,
         audio_enabled: audioEnabled,
+        screen_title: screenTitle,
+        screen_subtitle: screenSubtitle,
+        template,
+        logo_image_url: logoImageUrl,
+        banner_image_url: bannerImageUrl,
+        background_image_url: backgroundImageUrl,
+        primary_color: primaryColor,
+        accent_color: accentColor,
+        footer_text: footerText,
+        show_clock: showClock,
+        show_recent_calls: showRecentCalls,
+        show_status_panel: showStatusPanel,
       }),
     onSuccess: (settings) => {
       queryClient.setQueryData(['display-settings', selectedLocationId], settings)
@@ -213,8 +266,12 @@ export function DisplayMonitorPage() {
     return queueItems
       .filter((item) => item.status === 'CALLED' || item.status === 'SERVING')
       .sort((left, right) => {
-        const leftTime = new Date(left.serving_started_at ?? left.called_at ?? left.updated_at ?? 0).getTime()
-        const rightTime = new Date(right.serving_started_at ?? right.called_at ?? right.updated_at ?? 0).getTime()
+        const leftTime = new Date(
+          left.serving_started_at ?? left.called_at ?? left.updated_at ?? 0
+        ).getTime()
+        const rightTime = new Date(
+          right.serving_started_at ?? right.called_at ?? right.updated_at ?? 0
+        ).getTime()
         return rightTime - leftTime
       })
   }, [queueItems])
@@ -224,10 +281,20 @@ export function DisplayMonitorPage() {
       .filter((item) => item.called_at || item.serving_started_at || item.completed_at || item.skipped_at)
       .sort((left, right) => {
         const leftTime = new Date(
-          left.serving_started_at ?? left.called_at ?? left.completed_at ?? left.skipped_at ?? left.updated_at ?? 0
+          left.serving_started_at ??
+            left.called_at ??
+            left.completed_at ??
+            left.skipped_at ??
+            left.updated_at ??
+            0
         ).getTime()
         const rightTime = new Date(
-          right.serving_started_at ?? right.called_at ?? right.completed_at ?? right.skipped_at ?? right.updated_at ?? 0
+          right.serving_started_at ??
+            right.called_at ??
+            right.completed_at ??
+            right.skipped_at ??
+            right.updated_at ??
+            0
         ).getTime()
         return rightTime - leftTime
       })
@@ -235,15 +302,23 @@ export function DisplayMonitorPage() {
   }, [queueItems])
 
   const currentCall = activeCalls[0] ?? null
-  const latestFeedEvent = feed[0] ?? null
-
   const currentCallAnnouncement = currentCall
-    ? buildAnnouncementText(announcementTemplate, currentCall.queue_code, currentCall.counter?.name, currentCall.service?.name)
+    ? buildAnnouncementText(
+        announcementTemplate,
+        currentCall.queue_code,
+        currentCall.counter?.name,
+        currentCall.service?.name
+      )
     : null
 
   const buildItemAnnouncement = useCallback(
     (item: (typeof queueItems)[number]) =>
-      buildAnnouncementText(announcementTemplate, item.queue_code, item.counter?.name, item.service?.name),
+      buildAnnouncementText(
+        announcementTemplate,
+        item.queue_code,
+        item.counter?.name,
+        item.service?.name
+      ),
     [announcementTemplate, queueItems]
   )
 
@@ -275,6 +350,23 @@ export function DisplayMonitorPage() {
 
     void announce(announcementText)
   }, [announce, announcementTemplate, audioEnabled, feed])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return
+    }
+
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement))
+    }
+
+    handleFullscreenChange()
+    document.addEventListener('fullscreenchange', handleFullscreenChange)
+
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    }
+  }, [])
 
   const handleTestAudio = async () => {
     setAudioEnabled(true)
@@ -313,151 +405,253 @@ export function DisplayMonitorPage() {
     }
   }
 
-  return (
-    <div className='flex flex-1 flex-col gap-6'>
-      <div className='grid gap-6 xl:grid-cols-[1.4fr,0.6fr]'>
-        <Card className='border-zinc-800 bg-zinc-900 text-zinc-50'>
-          <CardHeader>
-            <CardTitle className='flex items-center gap-3 text-zinc-200'><WavesLadder className='size-5 text-emerald-400' />Panggilan Saat Ini</CardTitle>
-          </CardHeader>
-          <CardContent className='space-y-4'>
-            <div className='rounded-3xl border border-zinc-800 bg-zinc-950/80 p-8 text-center'>
-              <p className='text-sm uppercase tracking-[0.3em] text-zinc-500'>Sedang dipanggil</p>
-              <h1 className='mt-4 text-7xl font-semibold tracking-tight'>{currentCall?.queue_code ?? '--'}</h1>
-              <p className='mt-3 text-2xl text-zinc-300'>{currentCall?.counter?.name ?? 'Menunggu panggilan berikutnya'}</p>
-              <p className='mt-2 text-sm text-zinc-500'>
-                {selectedLocation?.name ?? 'Semua lokasi aktif'} | {currentCall?.service?.name ?? 'Belum ada antrean aktif'}
-              </p>
-            </div>
-            <div className='grid gap-3 md:grid-cols-3'>
-              <div className='rounded-2xl border border-zinc-800 p-4'>
-                <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Panggilan aktif</p>
-                <p className='mt-2 text-3xl font-semibold'>{activeCalls.length}</p>
-              </div>
-              <div className='rounded-2xl border border-zinc-800 p-4'>
-                <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Peristiwa terbaru</p>
-                <p className='mt-2 text-3xl font-semibold'>{latestFeedEvent?.event_type ?? currentCall?.status ?? 'IDLE'}</p>
-              </div>
-              <div className='rounded-2xl border border-zinc-800 p-4'>
-                <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Mode pembaruan</p>
-                <p className='mt-2 text-3xl font-semibold'>{isConnected ? 'Koneksi' : queueBoardQuery.isFetching ? 'Menyegarkan' : 'Berkala'}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        <Card className='border-zinc-800 bg-zinc-900 text-zinc-50'>
-          <CardHeader>
-            <CardTitle className='flex items-center gap-2 text-zinc-200'><MonitorSpeaker className='size-5 text-cyan-400' />Status Layar</CardTitle>
-          </CardHeader>
-          <CardContent className='space-y-3 text-sm text-zinc-400'>
-            <div className='space-y-2 rounded-xl border border-zinc-800 p-3'>
-              <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Lokasi</p>
-              <LocationSelect
-                value={selectedLocationId == null ? '__empty__' : String(selectedLocationId)}
-                onChange={(value) => setSelectedLocationId(value === '__empty__' ? null : Number(value))}
-                placeholder='Pilih lokasi'
-                allowEmpty
-                emptyLabel='Semua lokasi'
-              />
-              <p className='text-xs text-zinc-500'>Tampilan ini akan mengikuti lokasi yang dipilih. Jika kosong, data ditampilkan untuk semua lokasi.</p>
-            </div>
-            <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'><span>Sumber pembaruan</span><Badge variant='secondary'>{driver}</Badge></div>
-            <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'><span>Koneksi</span><Badge variant='secondary'>{isConnected ? 'Terhubung' : 'Menyambung ulang'}</Badge></div>
-            <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'><span>Cakupan pengaturan</span><Badge variant='secondary'>{displaySettingsQuery.data?.scope === 'location' ? 'Lokasi terpilih' : 'Semua lokasi'}</Badge></div>
-            <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'><span>Berkala cadangan</span><Badge variant='secondary'>{isConnected ? '15s' : '5s'}</Badge></div>
-            <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'><span>Jumlah peristiwa</span><Badge variant='secondary'>{feed.length}</Badge></div>
-            <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'>
-              <span>Pengumuman suara</span>
-              <Button
-                type='button'
-                variant={audioEnabled ? 'default' : 'outline'}
-                size='sm'
-                className='gap-2'
-                onClick={() => setAudioEnabled((current) => !current)}
-              >
-                {audioEnabled ? <Volume2 className='size-4' /> : <VolumeX className='size-4' />}
-                {audioEnabled ? 'Aktif' : 'Nonaktif'}
-              </Button>
-            </div>
-            <Button type='button' variant='outline' className='w-full gap-2' disabled={isTestingAudio} onClick={() => void handleTestAudio()}>
-              <Volume2 className='size-4' />
-              {isTestingAudio ? 'Menguji suara...' : 'Uji suara'}
+  const toggleFullscreen = async () => {
+    if (typeof document === 'undefined') {
+      return
+    }
+
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen?.()
+      return
+    }
+
+    await document.exitFullscreen?.()
+  }
+
+  const currentTimeLabel = new Date().toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+
+  const statusPanelContent = (
+    <>
+      <div className='space-y-2 rounded-xl border border-zinc-800 p-3'>
+        <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Lokasi</p>
+        <LocationSelect
+          value={selectedLocationId == null ? '__empty__' : String(selectedLocationId)}
+          onChange={(value) => setSelectedLocationId(value === '__empty__' ? null : Number(value))}
+          placeholder='Pilih lokasi'
+          allowEmpty
+          emptyLabel='Semua lokasi'
+        />
+        <p className='text-xs text-zinc-500'>
+          Tampilan ini akan mengikuti lokasi yang dipilih. Jika kosong, data ditampilkan untuk semua lokasi.
+        </p>
+      </div>
+      <StatusRow label='Sumber pembaruan' value={<Badge variant='secondary'>{driver}</Badge>} />
+      <StatusRow
+        label='Koneksi'
+        value={<Badge variant='secondary'>{isConnected ? 'Terhubung' : 'Menyambung ulang'}</Badge>}
+      />
+      <StatusRow
+        label='Cakupan pengaturan'
+        value={
+          <Badge variant='secondary'>
+            {displaySettingsQuery.data?.scope === 'location' ? 'Lokasi terpilih' : 'Semua lokasi'}
+          </Badge>
+        }
+      />
+      <StatusRow
+        label='Berkala cadangan'
+        value={<Badge variant='secondary'>{isConnected ? '15s' : '5s'}</Badge>}
+      />
+      <StatusRow label='Jumlah peristiwa' value={<Badge variant='secondary'>{feed.length}</Badge>} />
+      <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'>
+        <span>Pengumuman suara</span>
+        <Button
+          type='button'
+          variant={audioEnabled ? 'default' : 'outline'}
+          size='sm'
+          className='gap-2'
+          onClick={() => setAudioEnabled((current) => !current)}
+        >
+          {audioEnabled ? <Volume2 className='size-4' /> : <VolumeX className='size-4' />}
+          {audioEnabled ? 'Aktif' : 'Nonaktif'}
+        </Button>
+      </div>
+      <Button
+        type='button'
+        variant='outline'
+        className='w-full gap-2'
+        disabled={isTestingAudio}
+        onClick={() => void handleTestAudio()}
+      >
+        <Volume2 className='size-4' />
+        {isTestingAudio ? 'Menguji suara...' : 'Uji suara'}
+      </Button>
+      <Button
+        type='button'
+        variant='outline'
+        className='w-full gap-2'
+        disabled={isRepeatingAudio || currentCallAnnouncement == null}
+        onClick={() => void handleRepeatAnnouncement()}
+      >
+        <Repeat2 className='size-4' />
+        {isRepeatingAudio ? 'Mengulang suara...' : 'Ulangi panggilan saat ini'}
+      </Button>
+      {isAdminViewer ? (
+        <div className='rounded-xl border border-zinc-800 p-3 text-zinc-300'>
+          <div className='flex items-center justify-between gap-3'>
+            <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Teks pengumuman</p>
+            <Button
+              type='button'
+              size='sm'
+              className='gap-2'
+              disabled={saveSettingsMutation.isPending}
+              onClick={() => saveSettingsMutation.mutate()}
+            >
+              <Save className='size-4' />
+              {saveSettingsMutation.isPending ? 'Menyimpan...' : 'Simpan'}
             </Button>
+          </div>
+          <Textarea
+            value={announcementTemplate}
+            onChange={(event) => setAnnouncementTemplate(event.target.value)}
+            placeholder={defaultAnnouncementTemplate}
+            className='mt-2 min-h-24 border-zinc-700 bg-zinc-950 text-zinc-100'
+          />
+          <p className='mt-2 text-xs text-zinc-500'>
+            Gunakan penanda: {'{queue_code}'}, {'{service_name}'}, {'{service_suffix}'}, {'{counter_name}'}
+          </p>
+        </div>
+      ) : (
+        <div className='rounded-xl border border-zinc-800 p-3 text-zinc-300'>
+          Tampilan ini tersambung ke pengaturan admin. Jika perlu ubah template suara atau desain layar,
+          lakukan dari menu admin.
+        </div>
+      )}
+      <div className='rounded-xl border border-zinc-800 p-3 text-zinc-300'>
+        <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Pengumuman terakhir</p>
+        <p className='mt-2'>{lastAnnouncement ?? 'Belum ada pengumuman yang diputar pada sesi ini.'}</p>
+      </div>
+      <div className='rounded-xl border border-zinc-800 p-3'>
+        {hasSpeechSupport
+          ? 'Browser ini mendukung pembacaan suara. Sistem akan memutar bunyi singkat lalu membacakan nomor antrean.'
+          : 'Browser ini tidak mendukung pembacaan suara. Sistem tetap memutar bunyi singkat, tetapi tidak membacakan teks.'}
+      </div>
+    </>
+  )
+
+  const recentCalls = latestEvents.map((item) => {
+    const occurredAt =
+      item.serving_started_at ??
+      item.called_at ??
+      item.completed_at ??
+      item.skipped_at ??
+      item.updated_at
+
+    return {
+      id: item.id,
+      status: item.status,
+      queueCode: item.queue_code,
+      counterName: item.counter?.name ?? 'Belum ada loket',
+      occurredAtLabel: occurredAt ? new Date(occurredAt).toLocaleTimeString('id-ID') : '-',
+      action: (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='w-full gap-2 border-zinc-700 bg-zinc-950 text-zinc-100 hover:bg-zinc-900'
+          disabled={repeatingQueueId === item.id}
+          onClick={() => void handleRepeatItemAnnouncement(item)}
+        >
+          <Repeat2 className='size-4' />
+          {repeatingQueueId === item.id ? 'Mengulang...' : 'Ulangi'}
+        </Button>
+      ),
+    }
+  })
+
+  return (
+    <div className='relative flex flex-1 flex-col'>
+      <div className='mb-3 flex items-center justify-end gap-2'>
+        <Button
+          type='button'
+          variant={focusMode ? 'default' : 'outline'}
+          size='sm'
+          className='gap-2 rounded-full border-zinc-700 bg-zinc-900/90 text-zinc-100 hover:bg-zinc-800'
+          onClick={() => setFocusMode((current) => !current)}
+        >
+          {focusMode ? 'Mode fokus aktif' : 'Mode fokus'}
+        </Button>
+        <Button
+          type='button'
+          variant='outline'
+          size='icon'
+          className='rounded-full border-zinc-700 bg-zinc-900/90 text-zinc-100 hover:bg-zinc-800'
+          onClick={() => void toggleFullscreen()}
+          aria-label={isFullscreen ? 'Keluar fullscreen' : 'Masuk fullscreen'}
+        >
+          {isFullscreen ? <Minimize className='size-4' /> : <Maximize className='size-4' />}
+        </Button>
+        <Sheet open={controlPanelOpen} onOpenChange={setControlPanelOpen}>
+          <SheetTrigger asChild>
             <Button
               type='button'
               variant='outline'
-              className='w-full gap-2'
-              disabled={isRepeatingAudio || currentCallAnnouncement == null}
-              onClick={() => void handleRepeatAnnouncement()}
+              size='sm'
+              className='gap-2 rounded-full border-zinc-700 bg-zinc-900/90 text-zinc-100 hover:bg-zinc-800'
             >
-              <Repeat2 className='size-4' />
-              {isRepeatingAudio ? 'Mengulang suara...' : 'Ulangi panggilan saat ini'}
+              <Settings2 className='size-4' />
+              Kontrol layar
             </Button>
-            <div className='rounded-xl border border-zinc-800 p-3'>Tampilan ini menyesuaikan antrean sesuai lokasi yang dipilih. Saat koneksi terputus, data tetap diperbarui secara berkala.</div>
-            <div className='rounded-xl border border-zinc-800 p-3'>Pengaturan pengumuman bisa disimpan untuk semua lokasi atau khusus lokasi yang dipilih.</div>
-            <div className='rounded-xl border border-zinc-800 p-3'>
-              {hasSpeechSupport
-                ? 'Browser ini mendukung pembacaan suara. Sistem akan memutar bunyi singkat lalu membacakan nomor antrean.'
-                : 'Browser ini tidak mendukung pembacaan suara. Sistem tetap memutar bunyi singkat, tetapi tidak membacakan teks.'}
+          </SheetTrigger>
+          <SheetContent className='overflow-y-auto border-zinc-800 bg-zinc-950 text-zinc-50 sm:max-w-md'>
+            <SheetHeader className='text-left'>
+              <SheetTitle className='text-zinc-50'>Kontrol layar panggil</SheetTitle>
+              <SheetDescription className='text-zinc-400'>
+                Ubah kontrol operasional tanpa mengganggu tampilan utama monitor.
+              </SheetDescription>
+            </SheetHeader>
+            <div className='space-y-3 px-4 pb-6 text-sm text-zinc-400'>
+              {statusPanelContent}
             </div>
-            <div className='rounded-xl border border-zinc-800 p-3 text-zinc-300'>
-              <div className='flex items-center justify-between gap-3'>
-                <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Teks pengumuman</p>
-                <Button type='button' size='sm' className='gap-2' disabled={saveSettingsMutation.isPending} onClick={() => saveSettingsMutation.mutate()}>
-                  <Save className='size-4' />
-                  {saveSettingsMutation.isPending ? 'Menyimpan...' : 'Simpan pengaturan'}
-                </Button>
-              </div>
-              <Textarea
-                value={announcementTemplate}
-                onChange={(event) => setAnnouncementTemplate(event.target.value)}
-                placeholder={defaultAnnouncementTemplate}
-                className='mt-2 min-h-24 border-zinc-700 bg-zinc-950 text-zinc-100'
-              />
-              <p className='mt-2 text-xs text-zinc-500'>Gunakan penanda: {'{queue_code}'}, {'{service_name}'}, {'{service_suffix}'}, {'{counter_name}'}</p>
-            </div>
-            <div className='rounded-xl border border-zinc-800 p-3 text-zinc-300'>
-              <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>Pengumuman terakhir</p>
-              <p className='mt-2'>{lastAnnouncement ?? 'Belum ada pengumuman yang diputar pada sesi ini.'}</p>
-            </div>
-          </CardContent>
-        </Card>
+          </SheetContent>
+        </Sheet>
       </div>
-      <Card className='border-zinc-800 bg-zinc-900 text-zinc-50'>
-        <CardHeader>
-          <CardTitle className='flex items-center gap-2 text-zinc-200'><BellRing className='size-5 text-amber-400' />Panggilan Terbaru</CardTitle>
-        </CardHeader>
-        <CardContent className='grid gap-3 md:grid-cols-2 xl:grid-cols-4'>
-          {queueBoardQuery.isLoading ? (
-            <div className='rounded-xl border border-zinc-800 p-4 text-sm text-zinc-400'>Memuat panggilan terbaru...</div>
-          ) : latestEvents.length === 0 ? (
-            <div className='rounded-xl border border-zinc-800 p-4 text-sm text-zinc-400'>Belum ada panggilan atau penyelesaian antrean hari ini.</div>
-          ) : (
-            latestEvents.map((item) => {
-              const occurredAt = item.serving_started_at ?? item.called_at ?? item.completed_at ?? item.skipped_at ?? item.updated_at
-              return (
-                <div key={item.id} className='rounded-xl border border-zinc-800 p-4'>
-                  <p className='text-xs uppercase tracking-[0.25em] text-zinc-500'>{item.status}</p>
-                  <p className='mt-2 text-2xl font-semibold'>{item.queue_code}</p>
-                  <p className='mt-1 text-sm text-zinc-400'>{item.counter?.name ?? 'Belum ada loket'}</p>
-                  <p className='mt-1 text-xs text-zinc-500'>{occurredAt ? new Date(occurredAt).toLocaleTimeString('id-ID') : '-'}</p>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    className='mt-3 w-full gap-2 border-zinc-700 bg-zinc-950 text-zinc-100 hover:bg-zinc-900'
-                    disabled={repeatingQueueId === item.id}
-                    onClick={() => void handleRepeatItemAnnouncement(item)}
-                  >
-                    <Repeat2 className='size-4' />
-                    {repeatingQueueId === item.id ? 'Mengulang...' : 'Ulangi'}
-                  </Button>
-                </div>
-              )
-            })
-          )}
-        </CardContent>
-      </Card>
+
+      <DisplayScreen
+        title={screenTitle}
+        subtitle={screenSubtitle}
+        template={template}
+        logoImageUrl={logoImageUrl}
+        bannerImageUrl={bannerImageUrl}
+        backgroundImageUrl={backgroundImageUrl}
+        primaryColor={primaryColor}
+        accentColor={accentColor}
+        footerText={footerText}
+        showClock={showClock}
+        showRecentCalls={showRecentCalls}
+        showStatusPanel={false}
+        showPoweredBy={showPoweredBy}
+        currentTimeLabel={currentTimeLabel}
+        currentCall={
+          currentCall
+            ? {
+                queueCode: currentCall.queue_code,
+                counterName: currentCall.counter?.name ?? 'Belum ada loket',
+                serviceName: currentCall.service?.name ?? 'Belum ada layanan',
+              }
+            : null
+        }
+        scopeLabel={selectedLocation?.name ?? 'Semua lokasi aktif'}
+        statusPanelContent={statusPanelContent}
+        recentCalls={recentCalls}
+        recentCallsEmptyLabel={
+          queueBoardQuery.isLoading
+            ? 'Memuat panggilan terbaru...'
+            : 'Belum ada panggilan atau penyelesaian antrean hari ini.'
+        }
+      />
+    </div>
+  )
+}
+
+function StatusRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className='flex items-center justify-between rounded-xl border border-zinc-800 p-3'>
+      <span>{label}</span>
+      {value}
     </div>
   )
 }
